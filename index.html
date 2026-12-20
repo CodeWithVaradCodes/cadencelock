@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="CadenceLock (Lite) — a vanilla-JS keystroke rhythm authenticator. Enroll your typing cadence for a passphrase, then unlock by typing it the same way.">
+  <link rel="icon" href="data:,">
+  <title>CadenceLock (Lite) — Keystroke Rhythm Authenticator</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <p class="eyebrow">Script Wars 2026 · Pure Vanilla HTML · CSS · JS</p>
+    <h1>CadenceLock <span>(Lite)</span></h1>
+    <p class="tagline">It doesn’t just check <em>what</em> you type — it checks the rhythm between your keystrokes.</p>
+  </header>
+
+  <main class="layout">
+    <section class="panel" aria-labelledby="controls-heading">
+      <h2 id="controls-heading">Enroll &amp; unlock</h2>
+
+      <form id="cadence-form" novalidate>
+        <fieldset class="mode-fieldset">
+          <legend>Mode</legend>
+          <label class="radio-card">
+            <input type="radio" name="app-mode" id="mode-enroll" value="enroll" checked>
+            <span>Enroll</span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="app-mode" id="mode-unlock" value="unlock">
+            <span>Unlock</span>
+          </label>
+        </fieldset>
+
+        <p id="enrollment-status" class="status-line">No profile yet. Type a passphrase three clean times.</p>
+
+        <div class="field">
+          <label for="phrase-input">
+            Passphrase
+            <span class="field-hint">(default suggestion: <code>script wars 2026</code> — or type your own, 4+ characters)</span>
+          </label>
+          <input
+            id="phrase-input"
+            class="phrase-input"
+            name="phrase"
+            type="password"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            placeholder="Type the passphrase in your natural rhythm…"
+            aria-describedby="length-hint hygiene-hint">
+          <p id="length-hint" class="hint">0 characters</p>
+          <p id="hygiene-hint" class="hint">
+            Typing only: paste, drop, cut, copy and the context menu are blocked here so every
+            timestamp comes from a real keystroke. The first clean enrollment repetition sets
+            your passphrase; finish a repetition with the button below or by pressing Enter
+            (typing the exact default phrase submits automatically).
+          </p>
+        </div>
+
+        <fieldset class="mode-fieldset">
+          <legend>Scoring mode</legend>
+          <label class="radio-card">
+            <input type="radio" name="scoring-mode" id="scoring-norm" value="norm" checked>
+            <span>Normalized</span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="scoring-mode" id="scoring-ms" value="ms">
+            <span>Strict ms</span>
+          </label>
+        </fieldset>
+
+        <div class="field slider-field">
+          <label for="tolerance-slider">Tolerance</label>
+          <div class="slider-row">
+            <input type="range" id="tolerance-slider" min="10" max="100" step="5" value="50"
+              aria-describedby="tolerance-output tolerance-hint">
+            <output id="tolerance-output" for="tolerance-slider">50%</output>
+          </div>
+          <p id="tolerance-hint" class="hint">Higher = more forgiving. Normalized defaults to 50%, Strict ms to 65%.</p>
+        </div>
+
+        <output id="result-output" class="result-output" aria-live="polite">Ready.</output>
+
+        <div class="actions">
+          <button type="submit" id="submit-rep-btn" class="btn btn-primary">Save repetition</button>
+          <button type="button" id="clear-attempt-btn" class="btn">Clear attempt</button>
+          <button type="button" id="clear-profile-btn" class="btn btn-danger">Clear saved profile</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel" aria-labelledby="bars-heading">
+      <h2 id="bars-heading">Cadence comparison</h2>
+      <p class="hint">
+        Paired bars per gap: <span class="legend-swatch legend-expected" aria-hidden="true"></span> expected (enrolled)
+        vs. <span class="legend-swatch legend-actual" aria-hidden="true"></span> actual, coloured by gap score
+        (red → green). Lengths are raw milliseconds; in Normalized mode the colour uses tempo-rescaled gaps.
+        Hatched actual bars were tainted by a backspace and are excluded from the score.
+      </p>
+      <div id="cadence-bars" class="cadence-bars">
+        <p id="bars-empty" class="empty-state">No attempt yet — complete an unlock attempt to see your cadence bars.</p>
+      </div>
+      <div id="cadence-table-wrap" class="visually-hidden">
+        <table id="cadence-table">
+          <caption>Expected versus actual cadence for every gap, with its gap score.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Gap</th>
+              <th scope="col">Between</th>
+              <th scope="col">Expected (ms)</th>
+              <th scope="col">Actual (ms)</th>
+              <th scope="col">Gap score</th>
+            </tr>
+          </thead>
+          <tbody id="cadence-table-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="history-heading">
+      <h2 id="history-heading">Recent unlock attempts</h2>
+      <ul id="attempt-history" class="history-list">
+        <li class="empty-state">No attempts recorded yet.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>CadenceLock (Lite) is a learning demo and a <strong>weak second factor</strong>: a similar-rhythm impostor can pass.
+      Timing is captured with <code>performance.now()</code>; scoring lives in the DOM-free <code>core.js</code>.</p>
+  </footer>
+
+  <noscript><p class="noscript">CadenceLock needs JavaScript enabled — it is a vanilla-JS keystroke dynamics demo.</p></noscript>
+</body>
+</html>

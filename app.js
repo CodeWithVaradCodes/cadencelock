@@ -1,0 +1,444 @@
+// CadenceLock (Lite) — UI wiring only.
+// All timing/scoring logic lives in the DOM-free core.js; this file only
+// translates DOM events into core calls and renders core results.
+
+import {
+  createCapture,
+  getIntervals,
+  verify,
+  createProfile,
+  hashPhrase,
+  DEFAULT_PHRASE,
+  DEFAULT_PASS_AT,
+} from './core.js';
+import {
+  loadProfile,
+  saveProfile,
+  removeProfile,
+  loadHistory,
+  saveHistory,
+  addHistoryEntry,
+  clearHistory,
+} from './storage.js';
+
+const MIN_PHRASE_LENGTH = 4;
+
+function getStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+const storage = getStorage();
+
+// performance.now() (high-resolution, monotonic) instead of Date.now().
+const capture = createCapture({
+  now: () => (typeof performance !== 'undefined' ? performance.now() : Date.now()),
+});
+
+const form = document.getElementById('cadence-form');
+const phraseInput = document.getElementById('phrase-input');
+const resultOutput = document.getElementById('result-output');
+const enrollmentStatus = document.getElementById('enrollment-status');
+const lengthHint = document.getElementById('length-hint');
+const toleranceSlider = document.getElementById('tolerance-slider');
+const toleranceOutput = document.getElementById('tolerance-output');
+const modeEnroll = document.getElementById('mode-enroll');
+const modeUnlock = document.getElementById('mode-unlock');
+const scoringNorm = document.getElementById('scoring-norm');
+const scoringMs = document.getElementById('scoring-ms');
+const submitBtn = document.getElementById('submit-rep-btn');
+const barsBox = document.getElementById('cadence-bars');
+const tableBody = document.getElementById('cadence-table-body');
+const historyList = document.getElementById('attempt-history');
+
+let profile = loadProfile(storage);
+let history = loadHistory(storage);
+let enrolledPhrase = null; // set by the first clean enrollment repetition
+let reps = []; // clean enrollment repetitions (gap arrays)
+let lastAttempt = null; // { phrase, gaps, tainted } of the last unlock attempt
+
+function appMode() {
+  return modeUnlock.checked && profile ? 'unlock' : 'enroll';
+}
+
+function scoringMode() {
+  return scoringMs.checked ? 'ms' : 'norm';
+}
+
+function tolerance() {
+  return Number(toleranceSlider.value) / 100;
+}
+
+function setStatus(message, kind = '') {
+  resultOutput.textContent = message;
+  resultOutput.className = kind ? `result-output is-${kind}` : 'result-output';
+}
+
+function updateLengthHint() {
+  const expected =
+    appMode() === 'unlock' && profile ? profile.gaps.length + 1 : null;
+  lengthHint.textContent =
+    `${phraseInput.value.length} character${phraseInput.value.length === 1 ? '' : 's'}` +
+    (expected ? ` / ${expected}` : '');
+}
+
+function updateEnrollmentStatus() {
+  if (appMode() === 'unlock') {
+    enrollmentStatus.textContent = profile
+      ? 'Profile loaded. Type your passphrase in your enrolled rhythm to unlock.'
+      : 'No profile saved yet — switch to Enroll.';
+    submitBtn.textContent = 'Submit attempt';
+    modeUnlock.disabled = !profile;
+  } else {
+    enrollmentStatus.textContent = profile
+      ? `Re-enrolling replaces the saved profile. Clean repetitions so far: ${reps.length} of 3. Any backspace restarts the current repetition.`
+      : `Type a passphrase and save each clean repetition (${reps.length} of 3 saved). Any backspace restarts the current repetition.`;
+    submitBtn.textContent = 'Save repetition';
+    modeUnlock.disabled = !profile;
+  }
+}
+
+function resetAttempt(message) {
+  capture.reset();
+  phraseInput.value = '';
+  updateLengthHint();
+  if (message) setStatus(message, 'warn');
+  try {
+    phraseInput.focus({ preventScroll: true });
+  } catch {
+    phraseInput.focus();
+  }
+}
+
+function displayChar(ch) {
+  return ch === ' ' ? '␣' : ch;
+}
+
+function renderBars(phrase, expectedGaps, actualGaps, perGap, tainted) {
+  barsBox.replaceChildren();
+  tableBody.replaceChildren();
+  if (!expectedGaps.length) {
+    const p = document.createElement('p');
+    p.className = 'empty-state';
+    p.textContent = 'No attempt yet — complete an unlock attempt to see your cadence bars.';
+    barsBox.append(p);
+    return;
+  }
+
+  const scale = Math.max(300, ...expectedGaps, ...actualGaps);
+  expectedGaps.forEach((expected, i) => {
+    const actual = actualGaps[i] ?? 0;
+    const score = perGap[i] ?? 0;
+    const from = displayChar(phrase[i] ?? '?');
+    const to = displayChar(phrase[i + 1] ?? '?');
+
+    // Visual paired bars (decorative; the table below carries the numbers).
+    const row = document.createElement('div');
+    row.className = 'cadence-row';
+    row.setAttribute('aria-hidden', 'true');
+
+    const label = document.createElement('span');
+    label.className = 'cadence-label';
+    label.textContent = `${i + 1}. ${from}→${to}`;
+    row.append(label);
+
+    const pair = document.createElement('div');
+    pair.className = 'bar-pair';
+    const expTrack = document.createElement('div');
+    expTrack.className = 'cadence-track';
+    const expFill = document.createElement('div');
+    expFill.className = 'cadence-fill is-expected';
+    expFill.style.width = `${Math.round((expected / scale) * 100)}%`;
+    expTrack.append(expFill);
+
+    const actTrack = document.createElement('div');
+    actTrack.className = 'cadence-track';
+    const actFill = document.createElement('div');
+    actFill.className = `cadence-fill is-actual${tainted.has(i) ? ' is-tainted' : ''}`;
+    actFill.style.width = `${Math.round((actual / scale) * 100)}%`;
+    // Colour by gap score: 0 = red, 1 = green (from the --score custom property concept).
+    actFill.style.backgroundColor = `hsl(${Math.round(score * 130)} 68% 42%)`;
+    actFill.style.setProperty('--score', String(score));
+    actTrack.append(actFill);
+    pair.append(expTrack, actTrack);
+    row.append(pair);
+
+    const scoreEl = document.createElement('span');
+    scoreEl.className = 'cadence-score';
+    scoreEl.textContent = `${Math.round(score * 100)}%`;
+    row.append(scoreEl);
+    barsBox.append(row);
+
+    // Accessible numbers (visually hidden table, readable by screen readers).
+    const tr = document.createElement('tr');
+    for (const text of [
+      String(i + 1),
+      `${from} → ${to}`,
+      String(Math.round(expected)),
+      String(Math.round(actual)),
+      `${Math.round(score * 100)}%`,
+    ]) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      tr.append(td);
+    }
+    tableBody.append(tr);
+  });
+}
+
+function renderHistory() {
+  historyList.replaceChildren();
+  if (!history.length) {
+    const li = document.createElement('li');
+    li.className = 'empty-state';
+    li.textContent = 'No attempts recorded yet.';
+    historyList.append(li);
+    return;
+  }
+  for (const entry of history) {
+    const li = document.createElement('li');
+    li.className = entry.pass ? 'is-pass' : 'is-fail';
+    let when = entry.at;
+    try {
+      when = new Date(entry.at).toLocaleTimeString();
+    } catch {
+      when = entry.at;
+    }
+    li.textContent =
+      `${entry.pass ? 'Unlocked' : 'Denied'} · ${when} · score ${Math.round(entry.score * 100)}% · ` +
+      `${entry.mode === 'ms' ? 'Strict ms' : 'Normalized'} · tol ${Math.round(entry.tol * 100)}%`;
+    historyList.append(li);
+  }
+}
+
+function recordHistory(pass, score) {
+  history = addHistoryEntry(history, {
+    at: new Date().toISOString(),
+    pass,
+    score,
+    mode: scoringMode(),
+    tol: tolerance(),
+  });
+  saveHistory(storage, history);
+  renderHistory();
+}
+
+function rerenderLastAttempt() {
+  if (!profile || !lastAttempt) return;
+  const result = verify(profile, lastAttempt, {
+    tol: tolerance(),
+    mode: scoringMode(),
+    passAt: DEFAULT_PASS_AT,
+  });
+  renderBars(lastAttempt.phrase, profile.gaps, lastAttempt.gaps, result.perGap, lastAttempt.tainted);
+}
+
+async function completeEnrollAttempt(value, gaps, tainted) {
+  if (tainted.size > 0) {
+    resetAttempt('That repetition used Backspace, so it was restarted — type it cleanly from scratch.');
+    updateEnrollmentStatus();
+    return;
+  }
+  if (enrolledPhrase !== null && value !== enrolledPhrase) {
+    resetAttempt('That repetition didn’t match the first one — repetitions must be identical. Restarting enrollment.');
+    enrolledPhrase = null;
+    reps = [];
+    updateEnrollmentStatus();
+    return;
+  }
+  enrolledPhrase = value;
+  reps = [...reps, gaps];
+  if (reps.length < 3) {
+    resetAttempt(`Repetition ${reps.length} of 3 saved. Type it again, same rhythm.`);
+    updateEnrollmentStatus();
+    return;
+  }
+  try {
+    profile = await createProfile(reps, value);
+  } catch {
+    enrolledPhrase = null;
+    reps = [];
+    resetAttempt('Those repetitions were too inconsistent to enroll (one differed too much from the others). Please re-enroll.');
+    updateEnrollmentStatus();
+    return;
+  }
+  reps = [];
+  enrolledPhrase = null;
+  saveProfile(storage, profile);
+  modeUnlock.checked = true;
+  lastAttempt = null;
+  renderBars('', [], [], [], new Set());
+  renderHistory();
+  resetAttempt('Profile enrolled and saved. Now try to unlock by typing with the same rhythm.');
+  updateEnrollmentStatus();
+}
+
+async function completeUnlockAttempt(value, gaps, tainted) {
+  if (!profile) {
+    resetAttempt('No profile saved yet — enroll first.');
+    return;
+  }
+  lastAttempt = { phrase: value, gaps, tainted };
+  const result = verify(profile, lastAttempt, {
+    tol: tolerance(),
+    mode: scoringMode(),
+    passAt: DEFAULT_PASS_AT,
+  });
+  renderBars(value, profile.gaps, gaps, result.perGap, tainted);
+
+  let phraseOk = true;
+  if (profile.phraseHash) {
+    try {
+      phraseOk = (await hashPhrase(value)) === profile.phraseHash;
+    } catch {
+      phraseOk = value === DEFAULT_PHRASE;
+    }
+  }
+  const unlocked = result.pass && phraseOk;
+  const pct = Math.round(result.score * 100);
+  if (unlocked) {
+    setStatus(`Unlocked — rhythm match ${pct}%.`, 'pass');
+  } else if (!phraseOk) {
+    setStatus(`Denied — that wasn’t the enrolled passphrase (rhythm match ${pct}%).`, 'fail');
+  } else {
+    setStatus(`Denied — rhythm match ${pct}% (needed ${Math.round(DEFAULT_PASS_AT * 100)}% or more).`, 'fail');
+  }
+  recordHistory(unlocked, result.score);
+  resetAttempt();
+}
+
+async function completeAttempt() {
+  const value = phraseInput.value;
+  const gaps = getIntervals(capture.timestamps);
+  const tainted = new Set(capture.tainted);
+  if (appMode() === 'enroll') {
+    if (value.length < MIN_PHRASE_LENGTH) {
+      setStatus(`Passphrase needs at least ${MIN_PHRASE_LENGTH} characters (currently ${value.length}).`, 'warn');
+      return;
+    }
+    await completeEnrollAttempt(value, gaps, tainted);
+  } else {
+    await completeUnlockAttempt(value, gaps, tainted);
+  }
+}
+
+// --- Keydown handler: delegates every timing decision to core.createCapture ---
+function onPhraseKeyDown(event) {
+  const caretAtEnd =
+    phraseInput.selectionStart === phraseInput.value.length &&
+    phraseInput.selectionEnd === phraseInput.value.length;
+  const decision = capture.onKeyDown(
+    {
+      key: event.key,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+      repeat: event.repeat,
+    },
+    caretAtEnd,
+  );
+  if (decision.preventDefault) event.preventDefault();
+}
+
+function onPhraseInput() {
+  capture.onInput(phraseInput.value);
+  if (capture.timestamps.length !== phraseInput.value.length) {
+    // Invariant violated (should not happen with hygiene on): reset cleanly.
+    capture.reset();
+    phraseInput.value = '';
+    updateLengthHint();
+    setStatus('Attempt was reset because the input changed without keystrokes.', 'warn');
+    return;
+  }
+  updateLengthHint();
+  const value = phraseInput.value;
+  const knownLength =
+    appMode() === 'unlock' && profile
+      ? profile.gaps.length + 1
+      : enrolledPhrase
+        ? enrolledPhrase.length
+        : value === DEFAULT_PHRASE
+          ? DEFAULT_PHRASE.length
+          : null;
+  if (knownLength !== null && value.length === knownLength) {
+    void completeAttempt();
+  }
+}
+
+function blockClipboard(event) {
+  event.preventDefault();
+}
+
+phraseInput.addEventListener('keydown', onPhraseKeyDown);
+phraseInput.addEventListener('input', onPhraseInput);
+phraseInput.addEventListener('paste', blockClipboard);
+phraseInput.addEventListener('drop', blockClipboard);
+phraseInput.addEventListener('cut', blockClipboard);
+phraseInput.addEventListener('copy', blockClipboard);
+phraseInput.addEventListener('contextmenu', blockClipboard);
+
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!phraseInput.value) {
+    setStatus(appMode() === 'enroll' ? 'Type your passphrase first, then save the repetition.' : 'Type the passphrase to attempt unlock.', 'warn');
+    return;
+  }
+  void completeAttempt();
+});
+
+document.getElementById('clear-attempt-btn').addEventListener('click', () => {
+  resetAttempt('Attempt cleared.');
+  updateEnrollmentStatus();
+});
+
+document.getElementById('clear-profile-btn').addEventListener('click', () => {
+  removeProfile(storage);
+  clearHistory(storage);
+  profile = null;
+  history = [];
+  reps = [];
+  enrolledPhrase = null;
+  lastAttempt = null;
+  modeEnroll.checked = true;
+  renderBars('', [], [], [], new Set());
+  renderHistory();
+  resetAttempt('Saved profile and attempt history cleared. Enroll again to start fresh.');
+  updateEnrollmentStatus();
+});
+
+for (const radio of [modeEnroll, modeUnlock]) {
+  radio.addEventListener('change', () => {
+    if (radio === modeUnlock && radio.checked && !profile) {
+      modeEnroll.checked = true;
+      setStatus('No profile saved yet — enroll first.', 'warn');
+      return;
+    }
+    resetAttempt();
+    updateEnrollmentStatus();
+  });
+}
+
+// Mode toggle also resets the slider to that mode's default tolerance.
+function onScoringModeChange() {
+  toleranceSlider.value = scoringMs.checked ? '65' : '50';
+  toleranceOutput.textContent = `${toleranceSlider.value}%`;
+  rerenderLastAttempt();
+}
+scoringNorm.addEventListener('change', onScoringModeChange);
+scoringMs.addEventListener('change', onScoringModeChange);
+
+// Live tolerance read-out (and live re-scoring of the last attempt).
+toleranceSlider.addEventListener('input', () => {
+  toleranceOutput.textContent = `${toleranceSlider.value}%`;
+  rerenderLastAttempt();
+});
+
+// --- Init ---
+if (profile) modeUnlock.checked = true;
+modeUnlock.disabled = !profile;
+renderHistory();
+updateEnrollmentStatus();
+updateLengthHint();
+setStatus(profile ? 'Profile loaded. Ready to unlock.' : 'Ready. Enroll your rhythm to begin.');
