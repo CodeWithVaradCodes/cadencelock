@@ -55,11 +55,12 @@ runs in Node for `test.mjs`. `createCapture` returns `onKeyDown(event, caretAtEn
 ### Enrollment — `buildProfile(reps, phraseHash)` / `createProfile(reps, phrase)`
 Clean repetitions are collected (up to 6) and the most consistent 3 are averaged per gap into
 `{ v: 1, phraseHash, gaps: [...], reps: 3 }`, persisted to `localStorage`
-(`cadencelock.profile.v1`, validated by `storage.js`). The strict consistency rule (each rep's
-`similarity` to the mean of the other two ≥ 0.5, `buildProfile`'s default) is tried on every
-3-combination first; if none passes — real typists vary far more than the simulation's σ=18% —
-enrollment retries the combinations at a relaxed 0.35 before asking for slower, steadier reps,
-instead of discarding everything and rejecting honest users forever.
+(`cadencelock.profile.v1`, validated by `storage.js`). The best 3 of up to 6 reps must pass the
+strict consistency check — each rep's `similarity` to the mean of the other two ≥ 0.5
+(`buildProfile`'s gate, applied via `selectConsistentProfile` in `core.js`). Picking the best
+triple out of 6 instead of demanding the *first* 3 pass enrolls ~98% of σ=25%-jitter typists in
+simulation (test 10) without lowering the bar; if no triple passes after 6 reps, enrollment
+asks for slower, steadier typing rather than saving an unusable profile.
 `phraseHash` is SHA-256 via `crypto.subtle.digest` when available (`hashPhrase`). Where
 `crypto.subtle` is unavailable (non-HTTPS, non-localhost origins) it falls back to a cheap
 non-cryptographic FNV-1a hash — the phrase itself is still never stored in the clear, but that
@@ -179,7 +180,7 @@ the attempt is rescaled to the enrolled mean first, so a uniformly slower attemp
 
 | # | Story | Implemented in |
 |---|---|---|
-| 1 | Enroll a custom passphrase over 3 successful repetitions, persist profile in `localStorage` | `app.js` `completeEnrollAttempt`/`tryEnroll` (best consistent 3 of up to 6 clean reps); `core.js` `buildProfile`/`createProfile`; `storage.js` `saveProfile` (`cadencelock.profile.v1`) |
+| 1 | Enroll a custom passphrase over 3 successful repetitions, persist profile in `localStorage` | `app.js` `completeEnrollAttempt`/`tryEnroll`; `core.js` `selectConsistentProfile`/`buildProfile`/`createProfile` (best 3 of up to 6 clean reps, strict 0.5 gate); `storage.js` `saveProfile` (`cadencelock.profile.v1`) |
 | 2 | Capture inter-keystroke latencies with `performance.now()`, ignoring `event.repeat` | `app.js` injected clock (`performance.now`); `core.js` `createCapture().onKeyDown` repeat guard |
 | 3 | Block pasting in enrollment and verification inputs | `app.js` `paste`/`drop`/`cut`/`copy`/`contextmenu` blockers on the single shared input |
 | 4 | Handle Backspace and clearing without corrupting timestamps / off-by-one | `core.js` Backspace pop + stale-taint cleanup; `onInput` invariant reset; **Clear** button (`#clear-attempt-btn`) in `index.html`/`app.js` |

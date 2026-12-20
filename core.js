@@ -236,8 +236,8 @@ function repTainted(input, length) {
 }
 
 export function buildProfile(reps, phraseHashOrOptions = '', options = {}) {
-  // Default minSimilarity is the spec's 0.5; enrollment UI may relax it for
-  // the best-of-several-reps fallback (see app.js). Default behavior unchanged.
+  // Default minSimilarity is the spec's 0.5. The option exists for callers
+  // that need a different gate; enrollment uses the strict default.
   const minSimilarity =
     options.minSimilarity ??
     (phraseHashOrOptions && typeof phraseHashOrOptions === 'object'
@@ -281,4 +281,25 @@ export function buildProfile(reps, phraseHashOrOptions = '', options = {}) {
 export async function createProfile(reps, phrase) {
   const phraseHash = await hashPhrase(phrase);
   return buildProfile(reps, phraseHash);
+}
+
+// Enrollment selection: given >= 3 collected clean repetitions, return a
+// profile built from the first triple (in order) that passes buildProfile's
+// strict consistency check, or null if no triple passes. The UI collects
+// up to 6 reps and uses this so variable typists aren't rejected forever;
+// typists too erratic for any triple get null ("no consistent set").
+export function selectConsistentProfile(reps, phraseHash = '') {
+  if (!Array.isArray(reps) || reps.length < REQUIRED_REPS) return null;
+  for (let i = 0; i < reps.length; i++) {
+    for (let j = i + 1; j < reps.length; j++) {
+      for (let k = j + 1; k < reps.length; k++) {
+        try {
+          return buildProfile([reps[i], reps[j], reps[k]], phraseHash);
+        } catch {
+          // This triple is inconsistent — try the next combination.
+        }
+      }
+    }
+  }
+  return null;
 }

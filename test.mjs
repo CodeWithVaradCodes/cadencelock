@@ -5,6 +5,7 @@ import {
   gapScore,
   similarity,
   buildProfile,
+  selectConsistentProfile,
   verify,
   hashPhrase,
   DEFAULT_PHRASE,
@@ -267,6 +268,37 @@ test('9. storage: throwing storage never breaks load/save', () => {
   assert.deepStrictEqual(loadHistory(hostile), []);
   assert.strictEqual(saveProfile(hostile, { v: 1, phraseHash: 'x', gaps: Array(15).fill(1), reps: 3 }), false);
   assert.strictEqual(loadProfile(null), null);
+});
+
+test('10. enrollment selection: 25% jitter succeeds within 6 reps >=95%; 60% jitter finds no consistent set', () => {
+  const rng = mulberry32(777);
+  const gauss = () => {
+    let u = 0; let v = 0;
+    while (!u) u = rng();
+    while (!v) v = rng();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  };
+  const truth = Array.from({ length: 15 }, (_, i) => 95 + ((i * 53) % 170));
+  const noisyRep = (sigma) => {
+    const drift = Math.max(0.5, 1 + gauss() * 0.12);
+    return truth.map((g) => Math.max(10, g * drift * (1 + gauss() * sigma)));
+  };
+
+  // Fast typists (sigma=25%): best-3-of-6 at the strict 0.5 gate enrolls >=95%.
+  const TRIALS = 200;
+  let enrolled = 0;
+  for (let n = 0; n < TRIALS; n++) {
+    const reps = Array.from({ length: 6 }, () => noisyRep(0.25));
+    if (selectConsistentProfile(reps, 'sha256:x')) enrolled++;
+  }
+  console.log(`  sigma=25% enrollments succeeded: ${enrolled}/${TRIALS} (${(enrolled / 2).toFixed(1)}%)`);
+  assert.ok(enrolled >= TRIALS * 0.95, `only ${enrolled}/${TRIALS} enrolled at sigma=25%`);
+
+  // Absurd jitter (sigma=60%): no consistent triple exists -> null, no profile saved.
+  for (let n = 0; n < 50; n++) {
+    const reps = Array.from({ length: 6 }, () => noisyRep(0.6));
+    assert.strictEqual(selectConsistentProfile(reps, 'sha256:x'), null);
+  }
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

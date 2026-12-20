@@ -6,7 +6,7 @@ import {
   createCapture,
   getIntervals,
   verify,
-  buildProfile,
+  selectConsistentProfile,
   hashPhrase,
   DEFAULT_PHRASE,
   DEFAULT_PASS_AT,
@@ -23,11 +23,11 @@ import {
 
 const MIN_PHRASE_LENGTH = 4;
 // Enrollment collects up to this many clean repetitions and picks the most
-// consistent 3 (see tryEnroll). Real typists vary a lot gap-to-gap, so
-// demanding the first 3 pass the strict 0.5 check rejects most honest users.
+// consistent 3 at the strict 0.5 gate (core selectConsistentProfile). Real
+// typists vary a lot gap-to-gap, so demanding the first 3 pass rejects many
+// honest users; picking the best triple out of 6 fixes enrollment without
+// lowering the consistency bar.
 const MAX_ENROLL_REPS = 6;
-const ENROLL_MIN_SIMILARITY_STRICT = 0.5;
-const ENROLL_MIN_SIMILARITY_RELAXED = 0.35;
 
 function getStorage() {
   try {
@@ -288,30 +288,15 @@ async function completeEnrollAttempt(value, gaps, tainted) {
   lastAttempt = null;
   renderBars('', [], [], [], new Set());
   renderHistory();
-  resetAttempt(
-    enrolled.relaxed
-      ? 'Profile enrolled and saved (your repetitions varied a lot, so a slightly relaxed consistency check was used — the tolerance slider can adjust unlock strictness). Now try to unlock with the same rhythm.'
-      : 'Profile enrolled and saved. Now try to unlock by typing with the same rhythm.',
-  );
+  resetAttempt('Profile enrolled and saved. Now try to unlock by typing with the same rhythm.');
   updateEnrollmentStatus();
 }
 
-// All 3-combinations of the collected reps, in collection order.
-function repTriples(list) {
-  const triples = [];
-  for (let i = 0; i < list.length; i++) {
-    for (let j = i + 1; j < list.length; j++) {
-      for (let k = j + 1; k < list.length; k++) triples.push([list[i], list[j], list[k]]);
-    }
-  }
-  return triples;
-}
-
-// Try to build a profile from the most consistent 3 collected reps.
-// Strict rule first (minSimilarity 0.5, the core default); if no triple
-// passes, retry all triples at a relaxed 0.35 before giving up. Keeping
-// earlier reps (instead of discarding everything) is what stops honest
-// but variable typists from being rejected forever.
+// Build a profile from the most consistent 3 collected reps at the strict
+// 0.5 consistency gate (core selectConsistentProfile). Keeping earlier reps
+// (instead of discarding everything) stops honest but variable typists from
+// being rejected forever; if no triple passes after 6 reps the caller shows
+// the steadier-typing message.
 async function tryEnroll() {
   let phraseHash = '';
   try {
@@ -319,19 +304,8 @@ async function tryEnroll() {
   } catch {
     phraseHash = '';
   }
-  for (const minSimilarity of [ENROLL_MIN_SIMILARITY_STRICT, ENROLL_MIN_SIMILARITY_RELAXED]) {
-    for (const triple of repTriples(reps)) {
-      try {
-        return {
-          profile: buildProfile(triple, phraseHash, { minSimilarity }),
-          relaxed: minSimilarity < ENROLL_MIN_SIMILARITY_STRICT,
-        };
-      } catch {
-        // This triple is inconsistent — try the next combination.
-      }
-    }
-  }
-  return null;
+  const selected = selectConsistentProfile(reps, phraseHash);
+  return selected ? { profile: selected } : null;
 }
 
 async function completeUnlockAttempt(value, gaps, tainted) {
