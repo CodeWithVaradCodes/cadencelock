@@ -235,7 +235,15 @@ function repTainted(input, length) {
   return new Set();
 }
 
-export function buildProfile(reps, phraseHashOrOptions = '') {
+export function buildProfile(reps, phraseHashOrOptions = '', options = {}) {
+  // Default minSimilarity is the spec's 0.5; enrollment UI may relax it for
+  // the best-of-several-reps fallback (see app.js). Default behavior unchanged.
+  const minSimilarity =
+    options.minSimilarity ??
+    (phraseHashOrOptions && typeof phraseHashOrOptions === 'object'
+      ? phraseHashOrOptions.minSimilarity
+      : undefined) ??
+    OUTLIER_MIN_SIMILARITY;
   if (!Array.isArray(reps) || reps.length !== REQUIRED_REPS) {
     throw new Error(`buildProfile requires exactly ${REQUIRED_REPS} repetitions`);
   }
@@ -256,8 +264,8 @@ export function buildProfile(reps, phraseHashOrOptions = '') {
     const others = repGaps.filter((_, j) => j !== i);
     const meanOfOthers = others[0].map((_, k) => mean(others.map((g) => g[k])));
     const sim = similarity(meanOfOthers, repGaps[i], { mode: 'norm' });
-    if (sim < OUTLIER_MIN_SIMILARITY) {
-      throw new Error(`buildProfile: inconsistent repetition ${i} (similarity ${sim.toFixed(3)} < 0.5)`);
+    if (sim < minSimilarity) {
+      throw new Error(`buildProfile: inconsistent repetition ${i} (similarity ${sim.toFixed(3)} < ${minSimilarity})`);
     }
   }
 

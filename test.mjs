@@ -208,6 +208,9 @@ test('6. buildProfile rejects an inconsistent rep; accepts consistent reps', () 
   assert.strictEqual(profile.phraseHash, 'sha256:deadbeef');
   assert.strictEqual(profile.gaps.length, 15);
   assert.throws(() => buildProfile([good, near]), /exactly 3/);
+  // Default threshold is the spec's 0.5; the option only relaxes/tightens on request.
+  assert.throws(() => buildProfile([good, near, [...good]], 'x', { minSimilarity: 0.99 }), /inconsistent/);
+  assert.doesNotThrow(() => buildProfile([good, near, [...good]], 'x', { minSimilarity: 0.35 }));
 });
 
 // Test 7 (async): hashPhrase uses SHA-256 when available, deterministic.

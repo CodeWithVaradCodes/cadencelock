@@ -53,8 +53,13 @@ runs in Node for `test.mjs`. `createCapture` returns `onKeyDown(event, caretAtEn
 - Every inter-key gap is capped at 1500 ms (`getIntervals`).
 
 ### Enrollment — `buildProfile(reps, phraseHash)` / `createProfile(reps, phrase)`
-Three clean repetitions are averaged per gap into `{ v: 1, phraseHash, gaps: [...], reps: 3 }`
-and persisted to `localStorage` (`cadencelock.profile.v1`, validated by `storage.js`).
+Clean repetitions are collected (up to 6) and the most consistent 3 are averaged per gap into
+`{ v: 1, phraseHash, gaps: [...], reps: 3 }`, persisted to `localStorage`
+(`cadencelock.profile.v1`, validated by `storage.js`). The strict consistency rule (each rep's
+`similarity` to the mean of the other two ≥ 0.5, `buildProfile`'s default) is tried on every
+3-combination first; if none passes — real typists vary far more than the simulation's σ=18% —
+enrollment retries the combinations at a relaxed 0.35 before asking for slower, steadier reps,
+instead of discarding everything and rejecting honest users forever.
 `phraseHash` is SHA-256 via `crypto.subtle.digest` when available (`hashPhrase`). Where
 `crypto.subtle` is unavailable (non-HTTPS, non-localhost origins) it falls back to a cheap
 non-cryptographic FNV-1a hash — the phrase itself is still never stored in the clear, but that
@@ -174,7 +179,7 @@ the attempt is rescaled to the enrolled mean first, so a uniformly slower attemp
 
 | # | Story | Implemented in |
 |---|---|---|
-| 1 | Enroll a custom passphrase over 3 successful repetitions, persist profile in `localStorage` | `app.js` `completeEnrollAttempt`; `core.js` `buildProfile`/`createProfile`; `storage.js` `saveProfile` (`cadencelock.profile.v1`) |
+| 1 | Enroll a custom passphrase over 3 successful repetitions, persist profile in `localStorage` | `app.js` `completeEnrollAttempt`/`tryEnroll` (best consistent 3 of up to 6 clean reps); `core.js` `buildProfile`/`createProfile`; `storage.js` `saveProfile` (`cadencelock.profile.v1`) |
 | 2 | Capture inter-keystroke latencies with `performance.now()`, ignoring `event.repeat` | `app.js` injected clock (`performance.now`); `core.js` `createCapture().onKeyDown` repeat guard |
 | 3 | Block pasting in enrollment and verification inputs | `app.js` `paste`/`drop`/`cut`/`copy`/`contextmenu` blockers on the single shared input |
 | 4 | Handle Backspace and clearing without corrupting timestamps / off-by-one | `core.js` Backspace pop + stale-taint cleanup; `onInput` invariant reset; **Clear** button (`#clear-attempt-btn`) in `index.html`/`app.js` |

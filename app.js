@@ -6,7 +6,7 @@ import {
   createCapture,
   getIntervals,
   verify,
-  createProfile,
+  buildProfile,
   hashPhrase,
   DEFAULT_PHRASE,
   DEFAULT_PASS_AT,
@@ -22,6 +22,12 @@ import {
 } from './storage.js';
 
 const MIN_PHRASE_LENGTH = 4;
+// Enrollment collects up to this many clean repetitions and picks the most
+// consistent 3 (see tryEnroll). Real typists vary a lot gap-to-gap, so
+// demanding the first 3 pass the strict 0.5 check rejects most honest users.
+const MAX_ENROLL_REPS = 6;
+const ENROLL_MIN_SIMILARITY_STRICT = 0.5;
+const ENROLL_MIN_SIMILARITY_RELAXED = 0.35;
 
 function getStorage() {
   try {
@@ -93,8 +99,8 @@ function updateEnrollmentStatus() {
     modeUnlock.disabled = !profile;
   } else {
     enrollmentStatus.textContent = profile
-      ? `Re-enrolling replaces the saved profile. Clean repetitions so far: ${reps.length} of 3. Any backspace restarts the current repetition.`
-      : `Type a passphrase and save each clean repetition (${reps.length} of 3 saved). Any backspace restarts the current repetition.`;
+      ? `Re-enrolling replaces the saved profile. Clean repetitions collected: ${reps.length} (up to ${MAX_ENROLL_REPS}; the most consistent 3 enroll). Any backspace restarts the current repetition.`
+      : `Type a passphrase and save each clean repetition (${reps.length} collected, up to ${MAX_ENROLL_REPS}; the most consistent 3 enroll). Any backspace restarts the current repetition.`;
     submitBtn.textContent = 'Save repetition';
     modeUnlock.disabled = !profile;
   }
@@ -251,19 +257,30 @@ async function completeEnrollAttempt(value, gaps, tainted) {
   enrolledPhrase = value;
   reps = [...reps, gaps];
   if (reps.length < 3) {
-    resetAttempt(`Repetition ${reps.length} of 3 saved. Type it again, same rhythm.`);
+    resetAttempt(`Repetition ${reps.length} saved. Type it again, same rhythm.`);
     updateEnrollmentStatus();
     return;
   }
-  try {
-    profile = await createProfile(reps, value);
-  } catch {
-    enrolledPhrase = null;
-    reps = [];
-    resetAttempt('Those repetitions were too inconsistent to enroll (one differed too much from the others). Please re-enroll.');
+  const enrolled = await tryEnroll();
+  if (!enrolled) {
+    if (reps.length >= MAX_ENROLL_REPS) {
+      const collected = reps.length;
+      enrolledPhrase = null;
+      reps = [];
+      resetAttempt(
+        `Even the most consistent 3 of ${collected} clean repetitions were too different to enroll. ` +
+        'Try typing slower and steadier — aim for the same speed on every repetition, and don’t rush the short gaps.',
+      );
+    } else {
+      resetAttempt(
+        `${reps.length} clean repetitions saved, but no consistent set of 3 yet — keep typing (up to ${MAX_ENROLL_REPS}). ` +
+        'Slower and steadier helps: same pace every time.',
+      );
+    }
     updateEnrollmentStatus();
     return;
   }
+  profile = enrolled.profile;
   reps = [];
   enrolledPhrase = null;
   saveProfile(storage, profile);
@@ -271,8 +288,50 @@ async function completeEnrollAttempt(value, gaps, tainted) {
   lastAttempt = null;
   renderBars('', [], [], [], new Set());
   renderHistory();
-  resetAttempt('Profile enrolled and saved. Now try to unlock by typing with the same rhythm.');
+  resetAttempt(
+    enrolled.relaxed
+      ? 'Profile enrolled and saved (your repetitions varied a lot, so a slightly relaxed consistency check was used — the tolerance slider can adjust unlock strictness). Now try to unlock with the same rhythm.'
+      : 'Profile enrolled and saved. Now try to unlock by typing with the same rhythm.',
+  );
   updateEnrollmentStatus();
+}
+
+// All 3-combinations of the collected reps, in collection order.
+function repTriples(list) {
+  const triples = [];
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      for (let k = j + 1; k < list.length; k++) triples.push([list[i], list[j], list[k]]);
+    }
+  }
+  return triples;
+}
+
+// Try to build a profile from the most consistent 3 collected reps.
+// Strict rule first (minSimilarity 0.5, the core default); if no triple
+// passes, retry all triples at a relaxed 0.35 before giving up. Keeping
+// earlier reps (instead of discarding everything) is what stops honest
+// but variable typists from being rejected forever.
+async function tryEnroll() {
+  let phraseHash = '';
+  try {
+    phraseHash = await hashPhrase(enrolledPhrase ?? '');
+  } catch {
+    phraseHash = '';
+  }
+  for (const minSimilarity of [ENROLL_MIN_SIMILARITY_STRICT, ENROLL_MIN_SIMILARITY_RELAXED]) {
+    for (const triple of repTriples(reps)) {
+      try {
+        return {
+          profile: buildProfile(triple, phraseHash, { minSimilarity }),
+          relaxed: minSimilarity < ENROLL_MIN_SIMILARITY_STRICT,
+        };
+      } catch {
+        // This triple is inconsistent — try the next combination.
+      }
+    }
+  }
+  return null;
 }
 
 async function completeUnlockAttempt(value, gaps, tainted) {
