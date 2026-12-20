@@ -54,14 +54,14 @@ runs in Node for `test.mjs`. `createCapture` returns `onKeyDown(event, caretAtEn
 
 ### Enrollment — `buildProfile(reps, phraseHash)` / `createProfile(reps, phrase)`
 Clean repetitions are collected (up to 6 — extra reps only if the first ones are inconsistent;
-steady typists still finish in 3) and the most consistent 3 are averaged per gap into
+steady typists still finish in 3) and a consistent set of 3 is averaged per gap into
 `{ v: 1, phraseHash, gaps: [...], reps: 3 }`, persisted to `localStorage`
-(`cadencelock.profile.v1`, validated by `storage.js`). The best 3 of up to 6 reps must pass the
-strict consistency check — each rep's `similarity` to the mean of the other two ≥ 0.5
-(`buildProfile`'s gate, applied via `selectConsistentProfile` in `core.js`). Picking the best
-triple out of 6 instead of demanding the *first* 3 pass enrolls ~98% of σ=25%-jitter typists in
-simulation (test 10) without lowering the bar; if no triple passes after 6 reps, enrollment
-asks for slower, steadier typing rather than saving an unusable profile.
+(`cadencelock.profile.v1`, validated by `storage.js`). `selectConsistentProfile` in `core.js`
+returns the first triple (in collection order) of up to 6 reps that passes `buildProfile`'s strict
+consistency check — each rep's `similarity` to the mean of the other two ≥ 0.5. Trying triples out
+of 6 instead of demanding the *first* 3 pass enrolls ~98% of σ=25%-jitter typists in simulation
+(test 10) without lowering the bar; if no triple passes after 6 reps, enrollment asks for slower,
+steadier typing rather than saving an unusable profile.
 `phraseHash` is SHA-256 via `crypto.subtle.digest` when available (`hashPhrase`). Where
 `crypto.subtle` is unavailable (non-HTTPS, non-localhost origins) it falls back to a cheap
 non-cryptographic FNV-1a hash — the phrase itself is still never stored in the clear, but that
@@ -106,9 +106,26 @@ node test.mjs
 `node:assert` only (no test framework). Prints PASS/FAIL per test and exits non-zero on failure.
 Includes a seeded simulation (test 5) with the enrollment noise included — the profile is built by
 `buildProfile` from **3 noisy reps** of a true rhythm, and every attempt is a fresh noisy typing
-(Gaussian jitter σ=18% per gap, tempo drift σ=12%). Normalized mode at tol 0.5 / passAt 0.6:
-**genuine 453/500 (90.6%) accepted, random impostors 2/500 (0.4%), and close impostors — someone
-aiming at your rhythm perturbed by σ=15% per gap, typed with the same motor noise — 311/500 (62.2%)**.
+(Gaussian jitter σ=18% per gap, tempo drift σ=12%). Normalized mode at tol 0.5 / passAt 0.6, for
+that one seed: genuine 453/500 (90.6%) accepted, random impostors 2/500 (0.4%), close impostors
+311/500 (62.2%).
+
+### Accuracy across many enrollments
+
+A single seeded enrollment is one draw and can be favorable, so `scripts/multi-enrollment-sim.mjs`
+repeats the same model over **300 seeded enrollments** (300 attempts each, no thresholds changed):
+
+```
+node scripts/multi-enrollment-sim.mjs 300
+genuine         mean 88.2%  p10 80.0%  p50 89.3%  p90 94.3%  min 57.0%  max 97.3%
+close impostor  mean 56.3%  p10 47.0%  p50 56.3%  p90 65.3%  min 28.0%  max 71.3%
+random impostor mean 0.2%   p10 0.0%   p50 0.0%   p90 0.7%   min 0.0%   max 1.7%
+```
+
+So on average ~88% of genuine attempts unlock and ~56% of close impostors (rhythm aimed at yours,
+σ=15% per gap) get through, but a single enrollment can land anywhere in those ranges — as low as
+57% genuine acceptance or as high as 71% impostor acceptance for an unlucky one. The numbers in
+`test.mjs` (test 5) remain the fixed single-seed regression check.
 
 ## README questions
 
@@ -187,7 +204,7 @@ the attempt is rescaled to the enrolled mean first, so a uniformly slower attemp
 
 | # | Story | Implemented in |
 |---|---|---|
-| 1 | Enroll a custom passphrase over 3 successful repetitions, persist profile in `localStorage` | `app.js` `completeEnrollAttempt`/`tryEnroll`; `core.js` `selectConsistentProfile`/`buildProfile`/`createProfile` (best 3 of up to 6 clean reps, strict 0.5 gate); `storage.js` `saveProfile` (`cadencelock.profile.v1`) |
+| 1 | Enroll a custom passphrase over 3 successful repetitions, persist profile in `localStorage` | `app.js` `completeEnrollAttempt`/`tryEnroll`; `core.js` `selectConsistentProfile`/`buildProfile`/`createProfile` (first consistent triple of up to 6 clean reps, strict 0.5 gate); `storage.js` `saveProfile` (`cadencelock.profile.v1`) |
 | 2 | Capture inter-keystroke latencies with `performance.now()`, ignoring `event.repeat` | `app.js` injected clock (`performance.now`); `core.js` `createCapture().onKeyDown` repeat guard |
 | 3 | Block pasting in enrollment and verification inputs | `app.js` `paste`/`drop`/`cut`/`copy`/`contextmenu` blockers on the single shared input |
 | 4 | Handle Backspace and clearing without corrupting timestamps / off-by-one | `core.js` Backspace pop + stale-taint cleanup; `onInput` invariant reset; **Clear** button (`#clear-attempt-btn`) in `index.html`/`app.js` |
@@ -203,10 +220,14 @@ the attempt is rescaled to the enrolled mean first, so a uniformly slower attemp
 ## Honest limitations
 
 CadenceLock (Lite) is a **weak second factor**, suitable for a hackathon demo — not real security.
-Quantified by the seeded simulation in `test.mjs` (test 5, Normalized, tol 0.5 / passAt 0.6):
-random impostors almost never pass (2/500, 0.4%), **but a close impostor who aims at your rhythm
-perturbed by σ=15% per gap passes 311/500 (62.2%)** — anyone who observes your typing rhythm (or
-replays measured timings) can reproduce scores above threshold. Conversely ~9.4% of genuine attempts
-were denied in simulation, and real timing also varies with fatigue, keyboard and injury. Treat it
-as a fun, educational demonstration of `performance.now()`, event hygiene and similarity scoring in
-vanilla JavaScript — never as the only lock on anything sensitive.
+Quantified by the seeded simulations (Normalized, tol 0.5 / passAt 0.6): random impostors almost
+never pass (0.2% on average over 300 enrollments, max 1.7%), **but a close impostor who aims at your
+rhythm perturbed by σ=15% per gap passes ~56% of attempts on average (up to 71% for an unlucky
+enrollment)** — anyone who observes your typing rhythm (or replays measured timings) can reproduce
+scores above threshold. Conversely ~12% of genuine attempts were denied on average (as low as 57%
+acceptance for one enrollment), and real timing also varies with fatigue, keyboard and injury.
+Treat it as a fun, educational demonstration of `performance.now()`, event hygiene and similarity
+scoring in vanilla JavaScript — never as the only lock on anything sensitive.
+
+Desktop keyboards only. Mobile soft keyboards report `key` as `'Unidentified'`, so CadenceLock
+can’t time individual keystrokes there.

@@ -80,10 +80,12 @@ export function similarity(expected, actual, options = {}) {
   let actGaps = toGaps(actual);
   if (expGaps.length === 0 || expGaps.length !== actGaps.length) return 0;
 
-  const tainted = toTaintedSet(
-    options.tainted != null ? options.tainted : actual,
-    expGaps.length,
-  );
+  // A bare array passed as `actual` is never a taint list: its values are
+  // milliseconds, not indices. Only an explicit options.tainted, or an
+  // object carrying a .tainted field (the { gaps, tainted } shape), counts.
+  const taintInput =
+    options.tainted != null ? options.tainted : actual && !Array.isArray(actual) ? actual : null;
+  const tainted = toTaintedSet(taintInput, expGaps.length);
   if (tainted.size / expGaps.length > TAINT_LIMIT) return 0;
 
   if (mode === 'norm') {

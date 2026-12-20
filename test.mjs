@@ -284,7 +284,7 @@ test('10. enrollment selection: 25% jitter succeeds within 6 reps >=95%; 60% jit
     return truth.map((g) => Math.max(10, g * drift * (1 + gauss() * sigma)));
   };
 
-  // Fast typists (sigma=25%): best-3-of-6 at the strict 0.5 gate enrolls >=95%.
+  // Fast typists (sigma=25%): a consistent triple among 6 reps at the strict 0.5 gate enrolls >=95%.
   const TRIALS = 200;
   let enrolled = 0;
   for (let n = 0; n < TRIALS; n++) {
@@ -299,6 +299,24 @@ test('10. enrollment selection: 25% jitter succeeds within 6 reps >=95%; 60% jit
     const reps = Array.from({ length: 6 }, () => noisyRep(0.6));
     assert.strictEqual(selectConsistentProfile(reps, 'sha256:x'), null);
   }
+});
+
+test('11. similarity: ms gap values are never read as taint indices', () => {
+  const expected = Array(15).fill(120);
+  const actual = [...expected];
+  actual[2] = 2; // a 2 ms gap, NOT "index 2 is tainted"
+  // Exact repro arithmetic in ms mode (no tempo rescale): 14 gaps score 1,
+  // the 2 ms gap scores 0 -> 14/15. The bug returned 1.0 by skipping index 2.
+  approx(similarity(expected, actual, { mode: 'ms', tol: 0.5 }), 14 / 15);
+  // Norm mode rescales to the enrolled mean first, so the exact value differs,
+  // but the outlier gap must still be scored, not skipped as "tainted".
+  const norm = similarity(expected, actual, { mode: 'norm', tol: 0.5 });
+  assert.ok(norm < 0.95, `norm ${norm} still skips the outlier gap`);
+  // Explicit taint input still skips the index.
+  approx(similarity(expected, actual, { mode: 'norm', tol: 0.5, tainted: [2] }), 1);
+  approx(similarity(expected, actual, { mode: 'ms', tol: 0.5, tainted: [2] }), 1);
+  // The { gaps, tainted } object shape still carries taint.
+  approx(similarity(expected, { gaps: actual, tainted: [2] }, { mode: 'ms', tol: 0.5 }), 1);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

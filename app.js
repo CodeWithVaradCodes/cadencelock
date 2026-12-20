@@ -26,7 +26,7 @@ const MIN_PHRASE_LENGTH = 4;
 // Enrollment collects up to this many clean repetitions and picks the most
 // consistent 3 at the strict 0.5 gate (core selectConsistentProfile). Real
 // typists vary a lot gap-to-gap, so demanding the first 3 pass rejects many
-// honest users; picking the best triple out of 6 fixes enrollment without
+// honest users; trying triples out of 6 fixes enrollment without
 // lowering the consistency bar.
 const MAX_ENROLL_REPS = 6;
 
@@ -101,8 +101,8 @@ function updateEnrollmentStatus() {
     modeUnlock.disabled = !profile;
   } else {
     enrollmentStatus.textContent = profile
-      ? `Re-enrolling replaces the saved profile. Clean repetitions collected: ${reps.length} (up to ${MAX_ENROLL_REPS}; the most consistent 3 enroll). Any backspace restarts the current repetition.`
-      : `Type a passphrase and save each clean repetition (${reps.length} collected, up to ${MAX_ENROLL_REPS}; the most consistent 3 enroll). Any backspace restarts the current repetition.`;
+      ? `Re-enrolling replaces the saved profile. Clean repetitions collected: ${reps.length} (up to ${MAX_ENROLL_REPS}; a consistent set of 3 from your attempts enrolls). Any backspace restarts the current repetition.`
+      : `Type a passphrase and save each clean repetition (${reps.length} collected, up to ${MAX_ENROLL_REPS}; a consistent set of 3 from your attempts enrolls). Any backspace restarts the current repetition.`;
     submitBtn.textContent = 'Save repetition';
     modeUnlock.disabled = !profile;
   }
@@ -270,7 +270,7 @@ async function completeEnrollAttempt(value, gaps, tainted) {
       enrolledPhrase = null;
       reps = [];
       resetAttempt(
-        `Even the most consistent 3 of ${collected} clean repetitions were too different to enroll. ` +
+        `No consistent set of 3 among ${collected} clean repetitions was close enough to enroll. ` +
         'Try typing slower and steadier — aim for the same speed on every repetition, and don’t rush the short gaps.',
       );
     } else {
@@ -301,8 +301,8 @@ async function completeEnrollAttempt(value, gaps, tainted) {
   updateEnrollmentStatus();
 }
 
-// Build a profile from the most consistent 3 collected reps at the strict
-// 0.5 consistency gate (core selectConsistentProfile). Keeping earlier reps
+// Build a profile from the first triple of collected reps that passes the
+// strict 0.5 consistency gate (core selectConsistentProfile). Keeping earlier reps
 // (instead of discarding everything) stops honest but variable typists from
 // being rejected forever; if no triple passes after 6 reps the caller shows
 // the steadier-typing message.
