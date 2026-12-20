@@ -470,7 +470,7 @@ export function clearHistory(storage) {
 ===== END FILE: storage.js =====
 
 ===== BEGIN FILE: app.js =====
-// CadenceLock (Lite) â€” UI wiring only.
+// CadenceLock (Lite) — UI wiring only.
 // All timing/scoring logic lives in the DOM-free core.js; this file only
 // translates DOM events into core calls and renders core results.
 
@@ -568,7 +568,7 @@ function updateEnrollmentStatus() {
   if (appMode() === 'unlock') {
     enrollmentStatus.textContent = profile
       ? 'Profile loaded. Type your passphrase in your enrolled rhythm to unlock.'
-      : 'No profile saved yet â€” switch to Enroll.';
+      : 'No profile saved yet — switch to Enroll.';
     submitBtn.textContent = 'Submit attempt';
     modeUnlock.disabled = !profile;
   } else {
@@ -593,7 +593,7 @@ function resetAttempt(message) {
 }
 
 function displayChar(ch) {
-  return ch === ' ' ? 'â£' : ch;
+  return ch === ' ' ? '␣' : ch;
 }
 
 function renderBars(phrase, expectedGaps, actualGaps, perGap, tainted) {
@@ -602,7 +602,7 @@ function renderBars(phrase, expectedGaps, actualGaps, perGap, tainted) {
   if (!expectedGaps.length) {
     const p = document.createElement('p');
     p.className = 'empty-state';
-    p.textContent = 'No attempt yet â€” complete an unlock attempt to see your cadence bars.';
+    p.textContent = 'No attempt yet — complete an unlock attempt to see your cadence bars.';
     barsBox.append(p);
     return;
   }
@@ -621,7 +621,7 @@ function renderBars(phrase, expectedGaps, actualGaps, perGap, tainted) {
 
     const label = document.createElement('span');
     label.className = 'cadence-label';
-    label.textContent = `${i + 1}. ${from}â†’${to}`;
+    label.textContent = `${i + 1}. ${from}→${to}`;
     row.append(label);
 
     const pair = document.createElement('div');
@@ -655,7 +655,7 @@ function renderBars(phrase, expectedGaps, actualGaps, perGap, tainted) {
     const tr = document.createElement('tr');
     for (const text of [
       String(i + 1),
-      `${from} â†’ ${to}`,
+      `${from} → ${to}`,
       String(Math.round(expected)),
       String(Math.round(actual)),
       `${Math.round(score * 100)}%`,
@@ -687,8 +687,8 @@ function renderHistory() {
       when = entry.at;
     }
     li.textContent =
-      `${entry.pass ? 'Unlocked' : 'Denied'} Â· ${when} Â· score ${Math.round(entry.score * 100)}% Â· ` +
-      `${entry.mode === 'ms' ? 'Strict ms' : 'Normalized'} Â· tol ${Math.round(entry.tol * 100)}%`;
+      `${entry.pass ? 'Unlocked' : 'Denied'} · ${when} · score ${Math.round(entry.score * 100)}% · ` +
+      `${entry.mode === 'ms' ? 'Strict ms' : 'Normalized'} · tol ${Math.round(entry.tol * 100)}%`;
     historyList.append(li);
   }
 }
@@ -717,12 +717,12 @@ function rerenderLastAttempt() {
 
 async function completeEnrollAttempt(value, gaps, tainted) {
   if (tainted.size > 0) {
-    resetAttempt('That repetition used Backspace, so it was restarted â€” type it cleanly from scratch.');
+    resetAttempt('That repetition used Backspace, so it was restarted — type it cleanly from scratch.');
     updateEnrollmentStatus();
     return;
   }
   if (enrolledPhrase !== null && value !== enrolledPhrase) {
-    resetAttempt('That repetition didnâ€™t match the first one â€” repetitions must be identical. Restarting enrollment.');
+    resetAttempt('That repetition didn’t match the first one — repetitions must be identical. Restarting enrollment.');
     enrolledPhrase = null;
     reps = [];
     updateEnrollmentStatus();
@@ -743,11 +743,11 @@ async function completeEnrollAttempt(value, gaps, tainted) {
       reps = [];
       resetAttempt(
         `Even the most consistent 3 of ${collected} clean repetitions were too different to enroll. ` +
-        'Try typing slower and steadier â€” aim for the same speed on every repetition, and donâ€™t rush the short gaps.',
+        'Try typing slower and steadier — aim for the same speed on every repetition, and don’t rush the short gaps.',
       );
     } else {
       resetAttempt(
-        `${reps.length} clean repetitions saved, but no consistent set of 3 yet â€” keep typing (up to ${MAX_ENROLL_REPS}). ` +
+        `${reps.length} clean repetitions saved, but no consistent set of 3 yet — keep typing (up to ${MAX_ENROLL_REPS}). ` +
         'Slower and steadier helps: same pace every time.',
       );
     }
@@ -757,12 +757,19 @@ async function completeEnrollAttempt(value, gaps, tainted) {
   profile = enrolled.profile;
   reps = [];
   enrolledPhrase = null;
-  saveProfile(storage, profile);
+  // Never claim the profile was saved when storage rejected it (quota,
+  // private mode, storage disabled): saveProfile returns false on failure.
+  // The profile stays usable for this session only, and we say so.
+  const saved = saveProfile(storage, profile);
   modeUnlock.checked = true;
   lastAttempt = null;
   renderBars('', [], [], [], new Set());
   renderHistory();
-  resetAttempt('Profile enrolled and saved. Now try to unlock by typing with the same rhythm.');
+  resetAttempt(
+    saved
+      ? 'Profile enrolled and saved. Now try to unlock by typing with the same rhythm.'
+      : 'Profile built but NOT saved — this browser rejected storage (private mode, storage full, or storage disabled). It will only work until reload; free up space or allow site storage, then re-enroll.',
+  );
   updateEnrollmentStatus();
 }
 
@@ -787,7 +794,7 @@ async function tryEnroll() {
 
 async function completeUnlockAttempt(value, gaps, tainted) {
   if (!profile) {
-    resetAttempt('No profile saved yet â€” enroll first.');
+    resetAttempt('No profile saved yet — enroll first.');
     return;
   }
   lastAttempt = { phrase: value, gaps, tainted };
@@ -810,11 +817,11 @@ async function completeUnlockAttempt(value, gaps, tainted) {
   const unlocked = result.pass && phraseOk;
   const pct = Math.round(result.score * 100);
   if (unlocked) {
-    setStatus(`Unlocked â€” rhythm match ${pct}%.`, 'pass');
+    setStatus(`Unlocked — rhythm match ${pct}%.`, 'pass');
   } else if (!phraseOk) {
-    setStatus(`Denied â€” that wasnâ€™t the enrolled passphrase (rhythm match ${pct}%).`, 'fail');
+    setStatus(`Denied — that wasn’t the enrolled passphrase (rhythm match ${pct}%).`, 'fail');
   } else {
-    setStatus(`Denied â€” rhythm match ${pct}% (needed ${Math.round(DEFAULT_PASS_AT * 100)}% or more).`, 'fail');
+    setStatus(`Denied — rhythm match ${pct}% (needed ${Math.round(DEFAULT_PASS_AT * 100)}% or more).`, 'fail');
   }
   recordHistory(unlocked, result.score);
   resetAttempt();
@@ -843,7 +850,7 @@ function collapseCaretToEnd() {
     const len = phraseInput.value.length;
     phraseInput.setSelectionRange(len, len);
   } catch {
-    // Selection API unavailable (e.g. some input types) â€” nothing to do.
+    // Selection API unavailable (e.g. some input types) — nothing to do.
   }
 }
 
@@ -887,11 +894,21 @@ function renderLiveBars() {
 }
 
 // completeAttempt is async; never let a throw become an unhandled rejection
-// (a console error). Surface failures in the UI instead.
+// (a console error). Surface failures in the UI instead. The in-flight flag
+// also blocks duplicate submissions: rapid Enter presses or an auto-submit
+// racing the form submit must not process the same input twice (e.g. pushing
+// a duplicate enrollment rep or recording the same unlock attempt twice).
+let attemptInFlight = false;
 function runCompleteAttempt() {
-  completeAttempt().catch(() => {
-    setStatus('Something went wrong evaluating that attempt. Your profile was not changed â€” please try again.', 'fail');
-  });
+  if (attemptInFlight) return;
+  attemptInFlight = true;
+  completeAttempt()
+    .catch(() => {
+      setStatus('Something went wrong evaluating that attempt. Your profile was not changed — please try again.', 'fail');
+    })
+    .finally(() => {
+      attemptInFlight = false;
+    });
 }
 
 function onPhraseInput() {
@@ -968,7 +985,7 @@ for (const radio of [modeEnroll, modeUnlock]) {
   radio.addEventListener('change', () => {
     if (radio === modeUnlock && radio.checked && !profile) {
       modeEnroll.checked = true;
-      setStatus('No profile saved yet â€” enroll first.', 'warn');
+      setStatus('No profile saved yet — enroll first.', 'warn');
       return;
     }
     resetAttempt();

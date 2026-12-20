@@ -285,12 +285,19 @@ async function completeEnrollAttempt(value, gaps, tainted) {
   profile = enrolled.profile;
   reps = [];
   enrolledPhrase = null;
-  saveProfile(storage, profile);
+  // Never claim the profile was saved when storage rejected it (quota,
+  // private mode, storage disabled): saveProfile returns false on failure.
+  // The profile stays usable for this session only, and we say so.
+  const saved = saveProfile(storage, profile);
   modeUnlock.checked = true;
   lastAttempt = null;
   renderBars('', [], [], [], new Set());
   renderHistory();
-  resetAttempt('Profile enrolled and saved. Now try to unlock by typing with the same rhythm.');
+  resetAttempt(
+    saved
+      ? 'Profile enrolled and saved. Now try to unlock by typing with the same rhythm.'
+      : 'Profile built but NOT saved — this browser rejected storage (private mode, storage full, or storage disabled). It will only work until reload; free up space or allow site storage, then re-enroll.',
+  );
   updateEnrollmentStatus();
 }
 
@@ -415,11 +422,21 @@ function renderLiveBars() {
 }
 
 // completeAttempt is async; never let a throw become an unhandled rejection
-// (a console error). Surface failures in the UI instead.
+// (a console error). Surface failures in the UI instead. The in-flight flag
+// also blocks duplicate submissions: rapid Enter presses or an auto-submit
+// racing the form submit must not process the same input twice (e.g. pushing
+// a duplicate enrollment rep or recording the same unlock attempt twice).
+let attemptInFlight = false;
 function runCompleteAttempt() {
-  completeAttempt().catch(() => {
-    setStatus('Something went wrong evaluating that attempt. Your profile was not changed — please try again.', 'fail');
-  });
+  if (attemptInFlight) return;
+  attemptInFlight = true;
+  completeAttempt()
+    .catch(() => {
+      setStatus('Something went wrong evaluating that attempt. Your profile was not changed — please try again.', 'fail');
+    })
+    .finally(() => {
+      attemptInFlight = false;
+    });
 }
 
 function onPhraseInput() {
