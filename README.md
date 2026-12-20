@@ -1,5 +1,7 @@
 # CadenceLock (Lite) — Keystroke Rhythm Authenticator
 
+**Live site: https://codewithvaradcodes.github.io/cadencelock/**
+
 Pure Vanilla HTML · CSS · JavaScript. No frameworks, no libraries, no build step, no CDN.
 Deployable to Vercel as-is (static files: `index.html`, `style.css`, `core.js`, `storage.js`, `app.js`).
 
@@ -102,7 +104,7 @@ aiming at your rhythm perturbed by σ=15% per gap, typed with the same motor noi
 The browser-facing handler is `onPhraseKeyDown` in `app.js`; it forwards each event to
 `capture.onKeyDown(...)` in `core.js` (`createCapture`), passing `{ key, ctrlKey, metaKey, altKey, repeat }`
 and `caretAtEnd` (computed from `selectionStart === value.length`). It calls `event.preventDefault()`
-only when the core returns `{ preventDefault: true }`. In `core.js`:
+only when the core returns `{ preventDefault: true }`. In `core.js` ([permalink](https://github.com/CodeWithVaradCodes/cadencelock/blob/00cda78c95b84b40ba5788cfa11599cce4479339/core.js#L157-L183)):
 
 ```js
 const printable =
@@ -134,7 +136,7 @@ if the lengths ever disagree (undo/paste/autocorrect). This exact scenario is as
 
 ### Question 02 — Saved gap 200 ms, typed 300 ms: exact score, and what does the slider change?
 
-Open `gapScore(exp, act, tol)` in `core.js`:
+Open `gapScore(exp, act, tol)` in `core.js` ([permalink](https://github.com/CodeWithVaradCodes/cadencelock/blob/00cda78c95b84b40ba5788cfa11599cce4479339/core.js#L67-L73)):
 
 ```js
 export function gapScore(exp, act, tol) {
