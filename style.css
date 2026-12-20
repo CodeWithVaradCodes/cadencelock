@@ -110,6 +110,15 @@ body {
 
 .phrase-input:focus { border-color: var(--accent); outline: none; }
 
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 400;
+  margin-top: 0.45rem;
+}
+.checkbox-row input { width: 1.05rem; height: 1.05rem; accent-color: var(--accent); }
+
 .hint { color: var(--muted); font-size: 0.9rem; }
 
 .slider-row { display: flex; align-items: center; gap: 1rem; }

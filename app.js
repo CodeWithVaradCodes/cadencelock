@@ -6,6 +6,7 @@ import {
   createCapture,
   getIntervals,
   verify,
+  gapScore,
   selectConsistentProfile,
   hashPhrase,
   DEFAULT_PHRASE,
@@ -58,6 +59,7 @@ const submitBtn = document.getElementById('submit-rep-btn');
 const barsBox = document.getElementById('cadence-bars');
 const tableBody = document.getElementById('cadence-table-body');
 const historyList = document.getElementById('attempt-history');
+const maskToggle = document.getElementById('mask-toggle');
 
 let profile = loadProfile(storage);
 let history = loadHistory(storage);
@@ -304,6 +306,9 @@ async function tryEnroll() {
   } catch {
     phraseHash = '';
   }
+  // Fail closed: without a phrase hash there is no passphrase check at
+  // unlock time, so refuse to enroll instead of saving a hash-less profile.
+  if (!phraseHash) return null;
   const selected = selectConsistentProfile(reps, phraseHash);
   return selected ? { profile: selected } : null;
 }
@@ -321,12 +326,13 @@ async function completeUnlockAttempt(value, gaps, tainted) {
   });
   renderBars(value, profile.gaps, gaps, result.perGap, tainted);
 
-  let phraseOk = true;
+  // Fail closed: a missing/unverifiable phrase hash never counts as a match.
+  let phraseOk = false;
   if (profile.phraseHash) {
     try {
       phraseOk = (await hashPhrase(value)) === profile.phraseHash;
     } catch {
-      phraseOk = value === DEFAULT_PHRASE;
+      phraseOk = false;
     }
   }
   const unlocked = result.pass && phraseOk;
@@ -396,6 +402,26 @@ function onPhraseKeyDown(event) {
   if (decision.preventDefault) event.preventDefault();
 }
 
+// Live cadence bars while typing (unlock mode): draw the gaps captured so
+// far against the enrolled profile, coloured by raw-ms gapScore. The
+// finished attempt is re-rendered by verify() in the chosen scoring mode.
+function renderLiveBars() {
+  if (appMode() !== 'unlock' || !profile) return;
+  const actual = getIntervals(capture.timestamps);
+  if (!actual.length) return;
+  const expected = profile.gaps.slice(0, actual.length);
+  const perGap = actual.map((act, i) => gapScore(expected[i], act, tolerance()));
+  renderBars(phraseInput.value, expected, actual, perGap, new Set(capture.tainted));
+}
+
+// completeAttempt is async; never let a throw become an unhandled rejection
+// (a console error). Surface failures in the UI instead.
+function runCompleteAttempt() {
+  completeAttempt().catch(() => {
+    setStatus('Something went wrong evaluating that attempt. Your profile was not changed — please try again.', 'fail');
+  });
+}
+
 function onPhraseInput() {
   capture.onInput(phraseInput.value);
   if (capture.timestamps.length !== phraseInput.value.length) {
@@ -407,6 +433,7 @@ function onPhraseInput() {
     return;
   }
   updateLengthHint();
+  renderLiveBars();
   const value = phraseInput.value;
   const knownLength =
     appMode() === 'unlock' && profile
@@ -417,7 +444,7 @@ function onPhraseInput() {
           ? DEFAULT_PHRASE.length
           : null;
   if (knownLength !== null && value.length === knownLength) {
-    void completeAttempt();
+    runCompleteAttempt();
   }
 }
 
@@ -442,7 +469,7 @@ form.addEventListener('submit', (event) => {
     setStatus(appMode() === 'enroll' ? 'Type your passphrase first, then save the repetition.' : 'Type the passphrase to attempt unlock.', 'warn');
     return;
   }
-  void completeAttempt();
+  runCompleteAttempt();
 });
 
 document.getElementById('clear-attempt-btn').addEventListener('click', () => {
@@ -485,6 +512,17 @@ function onScoringModeChange() {
 }
 scoringNorm.addEventListener('change', onScoringModeChange);
 scoringMs.addEventListener('change', onScoringModeChange);
+
+// Optional masking: the field is type="text" by default (password fields
+// invite save-password prompts and autofill, bypassing keystroke capture;
+// masking also hid typos). Checking this switches it to type="password".
+if (maskToggle) {
+  maskToggle.addEventListener('change', () => {
+    phraseInput.type = maskToggle.checked ? 'password' : 'text';
+    collapseCaretToEnd();
+    phraseInput.focus();
+  });
+}
 
 // Live tolerance read-out (and live re-scoring of the last attempt).
 toleranceSlider.addEventListener('input', () => {

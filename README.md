@@ -53,7 +53,8 @@ runs in Node for `test.mjs`. `createCapture` returns `onKeyDown(event, caretAtEn
 - Every inter-key gap is capped at 1500 ms (`getIntervals`).
 
 ### Enrollment — `buildProfile(reps, phraseHash)` / `createProfile(reps, phrase)`
-Clean repetitions are collected (up to 6) and the most consistent 3 are averaged per gap into
+Clean repetitions are collected (up to 6 — extra reps only if the first ones are inconsistent;
+steady typists still finish in 3) and the most consistent 3 are averaged per gap into
 `{ v: 1, phraseHash, gaps: [...], reps: 3 }`, persisted to `localStorage`
 (`cadencelock.profile.v1`, validated by `storage.js`). The best 3 of up to 6 reps must pass the
 strict consistency check — each rep's `similarity` to the mean of the other two ≥ 0.5
@@ -82,9 +83,15 @@ Returns `{ pass, score, perGap[] }`.
 - Semantic `<main>`, `<section>`, `<form>`, `<output aria-live="polite">`; fully keyboard-operable
   (native radios, slider, buttons, visible `:focus-visible` outlines), responsive layout.
 - Paired expected-vs-actual cadence bars per gap, coloured by `gapScore` (red → green), plus a
-  visually-hidden accessible table with the same numbers. Bars update live when the slider/mode changes.
+  visually-hidden accessible table with the same numbers. Bars appear **live while you type**
+  (`renderLiveBars`, raw-ms colours) and are re-scored on completion; they also update when the
+  slider/mode changes.
 - Strict input hygiene on the passphrase field: `paste`, `drop`, `cut`, `copy` and `contextmenu`
-  are blocked, so every timestamp comes from a real keystroke.
+  are blocked, so every timestamp comes from a real keystroke. The field is `type="text"` by default
+  (a password field invites save-password prompts/autofill, which bypass keystroke capture, and hides
+  typos) with an optional **Mask passphrase** checkbox that switches it to `type="password"`.
+  Hashing fails closed: enrollment refuses to save a profile without a phrase hash, and unlock treats
+  an unverifiable hash as a mismatch.
 - Last 5 unlock attempts are kept in `localStorage` (`cadencelock.history.v1`); all storage
   reads/writes are `try/catch`-wrapped and validated in `storage.js`.
 - Zero console errors/warnings by design: `<link rel="icon" href="data:,">`, guarded `JSON.parse`
@@ -185,7 +192,7 @@ the attempt is rescaled to the enrolled mean first, so a uniformly slower attemp
 | 3 | Block pasting in enrollment and verification inputs | `app.js` `paste`/`drop`/`cut`/`copy`/`contextmenu` blockers on the single shared input |
 | 4 | Handle Backspace and clearing without corrupting timestamps / off-by-one | `core.js` Backspace pop + stale-taint cleanup; `onInput` invariant reset; **Clear** button (`#clear-attempt-btn`) in `index.html`/`app.js` |
 | 5 | Configurable tolerance/threshold slider | `#tolerance-slider` + `#tolerance-output` in `index.html`; `tolerance()` in `app.js` → `verify(..., { tol })` |
-| 6 | Visual cadence comparison (expected vs actual beat bars) | `renderBars` in `app.js`, `#cadence-bars` in `index.html`, `.cadence-fill` in `style.css` |
+| 6 | Visual cadence comparison (expected vs actual beat bars) | `renderLiveBars` (during typing) + `renderBars` (final) in `app.js`, `#cadence-bars` in `index.html`, `.cadence-fill` in `style.css` |
 | 7 | Clear accessible unlocked/denied feedback with numeric similarity % | `<output id="result-output" aria-live="polite">` in `index.html`; `setStatus` in `app.js` |
 | 8 | Responsive and keyboard-accessible | Native radios/slider/buttons, `:focus-visible` outlines, navigation keys never blocked (`core.js`), media queries in `style.css` |
 | 9 | (Optional) Normalized vs Strict ms toggle | `#scoring-norm`/`#scoring-ms` radios; `scoringMode()` in `app.js`; `mode` in `core.js` `similarity`/`verify` |

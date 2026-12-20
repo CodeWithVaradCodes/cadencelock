@@ -44,13 +44,17 @@
             id="phrase-input"
             class="phrase-input"
             name="phrase"
-            type="password"
+            type="text"
             autocomplete="off"
             autocapitalize="off"
             autocorrect="off"
             spellcheck="false"
             placeholder="Type the passphrase in your natural rhythm…"
             aria-describedby="length-hint hygiene-hint">
+          <label class="checkbox-row" for="mask-toggle">
+            <input type="checkbox" id="mask-toggle">
+            <span>Mask passphrase (hide characters while typing)</span>
+          </label>
           <p id="length-hint" class="hint">0 characters</p>
           <p id="hygiene-hint" class="hint">
             Typing only: paste, drop, cut, copy and the context menu are blocked here so every
@@ -97,7 +101,8 @@
       <p class="hint">
         Paired bars per gap: <span class="legend-swatch legend-expected" aria-hidden="true"></span> expected (enrolled)
         vs. <span class="legend-swatch legend-actual" aria-hidden="true"></span> actual, coloured by gap score
-        (red → green). Lengths are raw milliseconds; in Normalized mode the colour uses tempo-rescaled gaps.
+        (red → green). Bars appear live while you type (raw-ms colours); the finished attempt is re-scored
+        in the chosen mode. Lengths are raw milliseconds; in Normalized mode the final colour uses tempo-rescaled gaps.
         Hatched actual bars were tainted by a backspace and are excluded from the score.
       </p>
       <div id="cadence-bars" class="cadence-bars">
