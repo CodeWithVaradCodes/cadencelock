@@ -74,15 +74,23 @@ test('2. capture: Backspace x2 + Shift+A, tainted gaps, invariant length 4', () 
   cap.onKeyDown({ key: 'A', shiftKey: true }, true);
   assert.strictEqual(cap.timestamps.length, 4);
   assert.strictEqual(cap.valueLength, 4);
-  // Pops at len 5 (gap 3) and len 4 (gap 2): gaps INTO retyped chars.
-  assert.deepStrictEqual([...cap.tainted].sort((a, b) => a - b), [2, 3]);
+  // Only gap 2 stays tainted: it runs from the surviving 3rd letter into
+  // the retyped 4th ('A') and includes the correction pause. Gap 3 sits
+  // between two cleanly retyped chars, so the stale-taint cleanup on the
+  // second Backspace correctly drops it.
+  assert.deepStrictEqual([...cap.tainted].sort((a, b) => a - b), [2]);
+  // Retyping one more clean character adds no new taint (gap 3 stays clean).
+  t += 100;
+  cap.onKeyDown({ key: 'x' }, true);
+  assert.strictEqual(cap.timestamps.length, 5);
+  assert.deepStrictEqual([...cap.tainted].sort((a, b) => a - b), [2]);
   // Arrows / Tab / modified keys add nothing.
   cap.onKeyDown({ key: 'ArrowLeft' }, true);
   cap.onKeyDown({ key: 'Tab' }, true);
   cap.onKeyDown({ key: 'a', ctrlKey: true }, true);
   cap.onKeyDown({ key: 'a', metaKey: true }, true);
   cap.onKeyDown({ key: 'a', altKey: true }, true);
-  assert.strictEqual(cap.timestamps.length, 4);
+  assert.strictEqual(cap.timestamps.length, 5);
 });
 
 test('2b. capture: caret-not-at-end rejected; onInput violation resets', () => {
@@ -92,7 +100,20 @@ test('2b. capture: caret-not-at-end rejected; onInput violation resets', () => {
   t += 50;
   assert.deepStrictEqual(cap.onKeyDown({ key: 'b' }, false), { preventDefault: true });
   assert.strictEqual(cap.timestamps.length, 1);
-  cap.onInput('ab'); // violates invariant (2 !== 1)
+  // No keyboard trap: navigation keys pass through even mid-text.
+  for (const key of ['Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Shift']) {
+    assert.deepStrictEqual(
+      cap.onKeyDown({ key }, false),
+      { preventDefault: false },
+      `${key} must pass through when caret is mid-text`,
+    );
+  }
+  // Editing keys are still blocked mid-text, and Delete/Ctrl+Backspace never desync.
+  assert.deepStrictEqual(cap.onKeyDown({ key: 'Backspace' }, false), { preventDefault: true });
+  assert.deepStrictEqual(cap.onKeyDown({ key: 'Delete' }, true), { preventDefault: true });
+  assert.deepStrictEqual(cap.onKeyDown({ key: 'Backspace', ctrlKey: true }, true), { preventDefault: true });
+  assert.strictEqual(cap.timestamps.length, 1);
+  cap.onInput('ab'); // violates invariant (2 !== 1) — e.g. undo/paste/autocorrect changed text without a keystroke
   assert.strictEqual(cap.timestamps.length, 0);
   assert.strictEqual(cap.valueLength, 0);
   t += 50; cap.onKeyDown({ key: 'a' }, true);
@@ -131,22 +152,47 @@ test('4b. getIntervals caps at 1500ms', () => {
   assert.deepStrictEqual(getIntervals([0, 100, 5000]), [100, 1500]);
 });
 
-test('5. simulation: 500 genuine vs 500 impostors (norm, tol 0.5, passAt 0.6)', () => {
+test('5. simulation: noisy enrollment, 500 genuine vs 500 random + 500 close impostors', () => {
   const rng = mulberry32(2026);
-  const base = Array.from({ length: 15 }, (_, i) => 95 + ((i * 53) % 170));
-  const profile = { v: 1, phraseHash: 'x', gaps: base, reps: 3 };
+  // True underlying rhythm. NOT used directly as the profile and NOT used
+  // directly as attempts: every draw below is a fresh noisy typing of it.
+  const truth = Array.from({ length: 15 }, (_, i) => 95 + ((i * 53) % 170));
+  // Gaussian (Box–Muller) noise: unbounded, unlike uniform ±% jitter which
+  // can never produce the occasional wild gap a real typist produces.
+  const gauss = () => {
+    let u = 0; let v = 0;
+    while (!u) u = rng();
+    while (!v) v = rng();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  };
+  const noisyTyping = (base = truth) => {
+    const drift = Math.max(0.5, 1 + gauss() * 0.12); // tempo drift, σ=12%
+    return base.map((g) => Math.max(10, g * drift * (1 + gauss() * 0.18))); // jitter σ=18%
+  };
+  // Enrollment noise included: profile comes from buildProfile on 3 noisy reps.
+  const profile = buildProfile([noisyTyping(), noisyTyping(), noisyTyping()], 'sha256:x');
   let genuinePass = 0;
   let impostorPass = 0;
+  let closePass = 0;
   for (let n = 0; n < 500; n++) {
-    const drift = 1 + (rng() * 2 - 1) * 0.12; // tempo drift 12%
-    const attempt = base.map((g) => g * drift * (1 + (rng() * 2 - 1) * 0.18)); // jitter 18%
-    if (verify(profile, attempt, { tol: 0.5, mode: 'norm', passAt: 0.6 }).pass) genuinePass++;
+    if (verify(profile, noisyTyping(), { tol: 0.5, mode: 'norm', passAt: 0.6 }).pass) genuinePass++;
   }
   for (let n = 0; n < 500; n++) {
     const attempt = Array.from({ length: 15 }, () => 70 + rng() * 310);
     if (verify(profile, attempt, { tol: 0.5, mode: 'norm', passAt: 0.6 }).pass) impostorPass++;
   }
-  console.log(`  genuine accepted: ${genuinePass}/500, impostors accepted: ${impostorPass}/500`);
+  // Close impostor: aims at the true rhythm perturbed by σ=15% per gap,
+  // then types it with the same motor noise (drift + jitter) as a genuine user.
+  for (let n = 0; n < 500; n++) {
+    const aimed = truth.map((g) => Math.max(10, g * (1 + gauss() * 0.15)));
+    const attempt = noisyTyping(aimed);
+    if (verify(profile, attempt, { tol: 0.5, mode: 'norm', passAt: 0.6 }).pass) closePass++;
+  }
+  console.log(
+    `  genuine accepted: ${genuinePass}/500 (${(genuinePass / 5).toFixed(1)}%), ` +
+    `random impostors accepted: ${impostorPass}/500 (${(impostorPass / 5).toFixed(1)}%), ` +
+    `close impostors (±15%) accepted: ${closePass}/500 (${(closePass / 5).toFixed(1)}%)`,
+  );
   assert.ok(genuinePass >= 425, `genuine ${genuinePass} < 425 (85%)`);
   assert.ok(impostorPass <= 15, `impostors ${impostorPass} > 15 (3%)`);
 });

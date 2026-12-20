@@ -324,8 +324,29 @@ async function completeAttempt() {
   }
 }
 
+// Keep the caret pinned to the end so mid-text editing (which the core
+// blocks to protect the timestamp invariant) rarely arises. Navigation
+// keys still pass through, and the Clear button wipes the field.
+function collapseCaretToEnd() {
+  try {
+    const len = phraseInput.value.length;
+    phraseInput.setSelectionRange(len, len);
+  } catch {
+    // Selection API unavailable (e.g. some input types) — nothing to do.
+  }
+}
+
 // --- Keydown handler: delegates every timing decision to core.createCapture ---
 function onPhraseKeyDown(event) {
+  // Undo/redo change the text without a timestamped keystroke: block them.
+  // (Any other text change without a keystroke still hits the onInput
+  // invariant in core, which resets the attempt cleanly.)
+  const mod = event.ctrlKey || event.metaKey;
+  const k = typeof event.key === 'string' ? event.key.toLowerCase() : '';
+  if (mod && (k === 'z' || k === 'y')) {
+    event.preventDefault();
+    return;
+  }
   const caretAtEnd =
     phraseInput.selectionStart === phraseInput.value.length &&
     phraseInput.selectionEnd === phraseInput.value.length;
@@ -373,6 +394,9 @@ function blockClipboard(event) {
 
 phraseInput.addEventListener('keydown', onPhraseKeyDown);
 phraseInput.addEventListener('input', onPhraseInput);
+phraseInput.addEventListener('focus', collapseCaretToEnd);
+phraseInput.addEventListener('click', collapseCaretToEnd);
+phraseInput.addEventListener('select', collapseCaretToEnd);
 phraseInput.addEventListener('paste', blockClipboard);
 phraseInput.addEventListener('drop', blockClipboard);
 phraseInput.addEventListener('cut', blockClipboard);

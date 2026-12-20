@@ -7,14 +7,27 @@ CadenceLock enrolls your typing rhythm for a passphrase (default: `script wars 2
 4+ character passphrase) and later unlocks only if you type it with a similar rhythm. Timing is
 captured with `performance.now()` (high-resolution, monotonic), not `Date.now()`.
 
+## Run locally
+
+ES modules do **not** load from `file://` — serve the folder over HTTP instead of double-clicking
+`index.html` (which shows a blank page and a console error):
+
+```
+npx serve .
+# or: python -m http.server 8000   →   open http://localhost:8000
+```
+
+Tests need Node (developed on Node 26; `package.json` sets `"type": "module"` for older Node):
+
+```
+node test.mjs        # or: npm test
+```
+
 ## Screenshots
 
-<!-- TODO (author): replace these placeholders with real screenshots or a short screen recording
-     of the deployed site before submitting. Suggested shots: -->
 - Enrollment (3 clean repetitions): ![Enrollment](screenshots/enroll.png)
 - Unlock attempt with cadence bars: ![Unlock with cadence bars](screenshots/unlock-bars.png)
 - Denied attempt + attempt history: ![Denied attempt and history](screenshots/denied-history.png)
-- Mobile layout: ![Mobile layout](screenshots/mobile.png)
 
 ## How it works
 
@@ -25,18 +38,27 @@ runs in Node for `test.mjs`. `createCapture` returns `onKeyDown(event, caretAtEn
 
 - A timestamp is recorded **only** when `key.length === 1` and there is no Ctrl/Meta/Alt.
   Shift, arrows and Tab record nothing (but Shift+`A` records the `A`).
-- `event.repeat` (held key) or caret-not-at-end returns `{ preventDefault: true }` and records nothing.
-- Invariant: `timestamps.length === input.value.length`. `onInput(value)` resets the attempt if violated.
-- Backspace pops one timestamp and taints the gap *into* the next retyped character; tainted gaps are
-  excluded from scoring, and enrollment restarts a repetition that used Backspace.
+- Only keys that actually edit text are ever blocked. Navigation keys (Tab, arrows, Home, End, Shift…)
+  always pass through — blocking them mid-text would keyboard-trap the user. For editing keys,
+  `event.repeat` (held key) or caret-not-at-end returns `{ preventDefault: true }` and records nothing;
+  `Delete` and modified Backspace (Ctrl/Alt/Meta+Backspace) are also blocked so they can't desync.
+- Invariant: `timestamps.length === input.value.length`. `onInput(value)` resets the attempt if violated
+  (e.g. undo, paste or autocorrect changed the text without a keystroke).
+- Backspace pops one timestamp and taints the gap *into* the next retyped character, dropping stale
+  taints for gaps that no longer exist; tainted gaps are excluded from scoring, and enrollment
+  restarts a repetition that used Backspace. The UI also collapses the caret to the end on
+  focus/click/select, and a visible **Clear** button wipes the field.
 - Every inter-key gap is capped at 1500 ms (`getIntervals`).
 
 ### Enrollment — `buildProfile(reps, phraseHash)` / `createProfile(reps, phrase)`
 Three clean repetitions are averaged per gap into `{ v: 1, phraseHash, gaps: [...], reps: 3 }`
 and persisted to `localStorage` (`cadencelock.profile.v1`, validated by `storage.js`).
-`phraseHash` is SHA-256 via `crypto.subtle.digest` when available, with a plain-string fallback
-(`hashPhrase`). A repetition whose `similarity` to the mean of the other two is < 0.5 is rejected
-as inconsistent. The phrase itself is never stored — on unlock, the typed phrase is hashed and compared.
+`phraseHash` is SHA-256 via `crypto.subtle.digest` when available (`hashPhrase`). Where
+`crypto.subtle` is unavailable (non-HTTPS, non-localhost origins) it falls back to a cheap
+non-cryptographic FNV-1a hash — the phrase itself is still never stored in the clear, but that
+fallback is local-only/obfuscation-grade, **not** security. A repetition whose `similarity` to the
+mean of the other two is < 0.5 is rejected as inconsistent. On unlock, the typed phrase is hashed
+and compared against `phraseHash`.
 
 ### Verification — `verify(profile, attempt, { tol, mode, passAt })`
 Returns `{ pass, score, perGap[] }`.
@@ -67,8 +89,11 @@ node test.mjs
 ```
 
 `node:assert` only (no test framework). Prints PASS/FAIL per test and exits non-zero on failure.
-Includes a seeded simulation: 500 genuine attempts (18% per-gap jitter, 12% tempo drift) and
-500 random impostors — Normalized mode at tol 0.5 / passAt 0.6 accepted 500/500 genuine and 2/500 impostors in the reference run.
+Includes a seeded simulation (test 5) with the enrollment noise included — the profile is built by
+`buildProfile` from **3 noisy reps** of a true rhythm, and every attempt is a fresh noisy typing
+(Gaussian jitter σ=18% per gap, tempo drift σ=12%). Normalized mode at tol 0.5 / passAt 0.6:
+**genuine 453/500 (90.6%) accepted, random impostors 2/500 (0.4%), and close impostors — someone
+aiming at your rhythm perturbed by σ=15% per gap, typed with the same motor noise — 311/500 (62.2%)**.
 
 ## README questions
 
@@ -80,24 +105,32 @@ and `caretAtEnd` (computed from `selectionStart === value.length`). It calls `ev
 only when the core returns `{ preventDefault: true }`. In `core.js`:
 
 ```js
-if (event.repeat) return { preventDefault: true };      // held keys record nothing
-if (atEnd === false) return { preventDefault: true };    // mid-text typing records nothing
+const printable =
+  event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
+const edits = printable || event.key === 'Backspace' || event.key === 'Delete';
+if (!edits) return { preventDefault: false };              // Tab, arrows, Home, End, Shift: always pass through
+if (event.repeat || atEnd === false) return { preventDefault: true };
+if (event.key === 'Delete') return { preventDefault: true };           // at end it's a no-op anyway
 if (event.key === 'Backspace') {
-  if (timestamps.length > 1) tainted.add(timestamps.length - 2); // gap into the retyped char
+  if (event.ctrlKey || event.altKey || event.metaKey) return { preventDefault: true }; // word-delete would desync
+  const L = timestamps.length - 1;                          // length after the pop
+  for (const g of [...tainted]) if (g >= L) tainted.delete(g);   // drop stale taints
+  if (L >= 1) tainted.add(L - 1);
   timestamps.pop();
   return { preventDefault: false };
 }
-const isPrintable = event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
-if (!isPrintable) return { preventDefault: false };      // Shift/Tab/arrows: no timestamp
 timestamps.push(Number(now()));                          // 'A' from Shift+A lands here
 ```
 
-Walk-through: 5 letters → 5 timestamps. Backspace pops to 4 and taints gap 3; second Backspace pops
-to 3 and taints gap 2 (the gaps *into* the characters about to be retyped). The `Shift` keydown itself
-(`key === 'Shift'`, length ≠ 1) records nothing; the following `A` keydown (length 1, no Ctrl/Meta/Alt,
-`shiftKey` is irrelevant) records exactly one timestamp. Result: `timestamps.length === 4`, matching
-the 4 characters in the input. As a safety net, `onPhraseInput` in `app.js` calls `capture.onInput(value)`,
-which resets the attempt if the lengths ever disagree. This exact scenario is asserted in `test.mjs` test 2.
+Walk-through: 5 letters → 5 timestamps. First Backspace pops to 4 and taints gap 3; second Backspace
+pops to 3, **drops the now-stale gap-3 taint** (that gap no longer exists) and taints only gap 2 —
+the gap from the surviving 3rd letter into the retyped 4th, which is the only one containing the
+correction pause. The `Shift` keydown itself (`key === 'Shift'`) is a non-editing key and passes
+through recording nothing; the following `A` keydown (length 1, no Ctrl/Meta/Alt, `shiftKey` is
+irrelevant) records exactly one timestamp. Result: `timestamps.length === 4`, matching the 4 characters
+in the input, and `tainted === {2}` even after retyping a clean 5th character (gap 3 is clean).
+As a safety net, `onPhraseInput` in `app.js` calls `capture.onInput(value)`, which resets the attempt
+if the lengths ever disagree (undo/paste/autocorrect). This exact scenario is asserted in `test.mjs` test 2.
 
 ### Question 02 — Saved gap 200 ms, typed 300 ms: exact score, and what does the slider change?
 
@@ -122,6 +155,10 @@ With `exp = 200`, `act = 300` (a 100 ms miss):
 
 (These values are asserted verbatim in `test.mjs` test 1.)
 
+That table is the **single-gap** score. The UI shows the whole-attempt percentage — the mean over
+all 15 gaps — so one 100 ms miss among 15 otherwise-perfect gaps gives `(14 + score) / 15`:
+**93.3% at tol 0.50** (score 0) and **94.9% at tol 0.65** (score ≈0.231) — still a pass at the 0.60 threshold.
+
 The tolerance slider in `index.html` (`#tolerance-slider`, 10–100%) is read by `tolerance()` in
 `app.js` and passed straight into `verify(...)` as `tol`. Dragging it right increases every gap's
 denominator (`tol × expected`, with the 30 ms floor), so the same 100 ms miss costs less — scores
@@ -131,12 +168,30 @@ Switching to **Strict ms** resets the slider to 65% and disables tempo rescaling
 200 vs 300 ms comparison above is exactly what you get; in **Normalized** mode (slider resets to 50%)
 the attempt is rescaled to the enrolled mean first, so a uniformly slower attempt is not punished.
 
+## User-story coverage
+
+| # | Story | Implemented in |
+|---|---|---|
+| 1 | Enroll a custom passphrase over 3 successful repetitions, persist profile in `localStorage` | `app.js` `completeEnrollAttempt`; `core.js` `buildProfile`/`createProfile`; `storage.js` `saveProfile` (`cadencelock.profile.v1`) |
+| 2 | Capture inter-keystroke latencies with `performance.now()`, ignoring `event.repeat` | `app.js` injected clock (`performance.now`); `core.js` `createCapture().onKeyDown` repeat guard |
+| 3 | Block pasting in enrollment and verification inputs | `app.js` `paste`/`drop`/`cut`/`copy`/`contextmenu` blockers on the single shared input |
+| 4 | Handle Backspace and clearing without corrupting timestamps / off-by-one | `core.js` Backspace pop + stale-taint cleanup; `onInput` invariant reset; **Clear** button (`#clear-attempt-btn`) in `index.html`/`app.js` |
+| 5 | Configurable tolerance/threshold slider | `#tolerance-slider` + `#tolerance-output` in `index.html`; `tolerance()` in `app.js` → `verify(..., { tol })` |
+| 6 | Visual cadence comparison (expected vs actual beat bars) | `renderBars` in `app.js`, `#cadence-bars` in `index.html`, `.cadence-fill` in `style.css` |
+| 7 | Clear accessible unlocked/denied feedback with numeric similarity % | `<output id="result-output" aria-live="polite">` in `index.html`; `setStatus` in `app.js` |
+| 8 | Responsive and keyboard-accessible | Native radios/slider/buttons, `:focus-visible` outlines, navigation keys never blocked (`core.js`), media queries in `style.css` |
+| 9 | (Optional) Normalized vs Strict ms toggle | `#scoring-norm`/`#scoring-ms` radios; `scoringMode()` in `app.js`; `mode` in `core.js` `similarity`/`verify` |
+| 10 | (Optional) Attempt History, last 5 unlock attempts | `recordHistory`/`renderHistory` in `app.js`; `addHistoryEntry` in `storage.js` (`cadencelock.history.v1`) |
+| 11 | Zero console errors | `<link rel="icon" href="data:,">`; guarded `JSON.parse`/`localStorage` in `storage.js`; verified in-browser with clean console |
+| 12 | Document algorithm, screenshots, deploy live site | This README; `screenshots/*.png`; GitHub Pages (see Live site link at top) |
+
 ## Honest limitations
 
 CadenceLock (Lite) is a **weak second factor**, suitable for a hackathon demo — not real security.
-A similar-rhythm impostor can pass: anyone who observes your typing rhythm (or replays measured
-timings) can reproduce scores above threshold, and the seeded simulation shows random impostors
-occasionally pass too (2/500 — those are *random* timings, not imitations). Keystroke timing also
-varies with fatigue, keyboard and injury, so genuine users will sometimes be denied. Treat it as a
-fun, educational demonstration of `performance.now()`, event hygiene and similarity scoring in
+Quantified by the seeded simulation in `test.mjs` (test 5, Normalized, tol 0.5 / passAt 0.6):
+random impostors almost never pass (2/500, 0.4%), **but a close impostor who aims at your rhythm
+perturbed by σ=15% per gap passes 311/500 (62.2%)** — anyone who observes your typing rhythm (or
+replays measured timings) can reproduce scores above threshold. Conversely ~9.4% of genuine attempts
+were denied in simulation, and real timing also varies with fatigue, keyboard and injury. Treat it
+as a fun, educational demonstration of `performance.now()`, event hygiene and similarity scoring in
 vanilla JavaScript — never as the only lock on anything sensitive.

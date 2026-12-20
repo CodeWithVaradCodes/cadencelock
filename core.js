@@ -158,23 +158,24 @@ export function createCapture(deps = {}) {
     if (!event || typeof event.key !== 'string') return { preventDefault: false };
     const atEnd =
       caretAtEnd && typeof caretAtEnd === 'object' ? caretAtEnd.caretAtEnd : caretAtEnd;
-    if (event.repeat) return { preventDefault: true };
-    if (atEnd === false) return { preventDefault: true };
-
+    // Only keys that actually edit text are ever blocked. Navigation keys
+    // (Tab, arrows, Home, End, Shift, …) always pass through — blocking them
+    // when the caret is mid-text would keyboard-trap the user.
+    const printable =
+      event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
+    const edits = printable || event.key === 'Backspace' || event.key === 'Delete';
+    if (!edits) return { preventDefault: false };
+    if (event.repeat || atEnd === false) return { preventDefault: true };
+    if (event.key === 'Delete') return { preventDefault: true }; // at end it's a no-op anyway
     if (event.key === 'Backspace') {
-      if (timestamps.length > 1) {
-        // Index (before the pop) of the gap INTO the next retyped char:
-        // e.g. len 5 -> pop -> retyped char lands at index 4, gap 3.
-        tainted.add(timestamps.length - 2);
-      }
+      if (event.ctrlKey || event.altKey || event.metaKey) return { preventDefault: true }; // word-delete would desync
+      const L = timestamps.length - 1; // length after the pop
+      for (const g of [...tainted]) if (g >= L) tainted.delete(g); // drop stale taints
+      if (L >= 1) tainted.add(L - 1); // gap INTO the next retyped char
       if (timestamps.length > 0) timestamps.pop();
       valueLength = timestamps.length;
       return { preventDefault: false };
     }
-
-    const isPrintable =
-      event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
-    if (!isPrintable) return { preventDefault: false };
 
     timestamps.push(Number(now()));
     valueLength = timestamps.length;
@@ -214,9 +215,17 @@ export async function hashPhrase(phrase) {
       return `sha256:${hex}`;
     }
   } catch {
-    // Fall through to the plain-string fallback.
+    // Fall through to the non-cryptographic fallback.
   }
-  return text;
+  // Fallback (non-secure contexts without crypto.subtle): FNV-1a hash.
+  // The phrase itself is still never stored; this hash is local-only and
+  // is NOT cryptographic security.
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `fnv1a:${h.toString(16).padStart(8, '0')}:${text.length}`;
 }
 
 function repTainted(input, length) {

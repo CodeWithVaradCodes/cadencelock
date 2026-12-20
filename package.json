@@ -1,0 +1,11 @@
+{
+  "name": "cadencelock-lite",
+  "private": true,
+  "version": "1.0.0",
+  "description": "CadenceLock (Lite) — pure vanilla HTML/CSS/JS keystroke rhythm authenticator (Script Wars 2026). No dependencies, no build step.",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs",
+    "start": "npx serve ."
+  }
+}
